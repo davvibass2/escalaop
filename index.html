@@ -1,3 +1,4 @@
+Attempting to perform the InitializeDefaultDrives operation on the 'FileSystem' provider failed.
 <!DOCTYPE html>
 <html lang="pt-BR">
 <head>
@@ -241,6 +242,19 @@ select:focus,input:focus,textarea:focus{border-color:var(--navy-l);box-shadow:0 
   main{padding-bottom:calc(76px + var(--safe-bottom))}
   select,input,textarea{font-size:16px !important}
 }
+/* A previsão de períodos longos aproveita a largura disponível. */
+body.prev-wide main{max-width:none}
+body.prev-wide #prev-body{overflow-x:auto;align-items:flex-start}
+body.prev-wide #prev-body .prev-col-fixa{position:sticky;left:0;z-index:12;background:var(--surface)}
+body.prev-wide #prev-body .prev-col-dias{flex:1 0 0;min-width:0;overflow:visible}
+body.prev-wide #prev-body .prev-col-dias>div{width:100%;min-width:100%}
+body.prev-wide #prev-body .prev-head-cell,
+body.prev-wide #prev-body .prev-cell{min-width:0;padding-left:3px;padding-right:3px}
+body.prev-wide #prev-body .day-event{font-size:.62rem;padding-left:3px;padding-right:3px}
+body.prev-30 #prev-body .prev-col-dias>div{min-width:max(100%,calc(var(--prev-days)*112px))}
+@media(max-width:700px){
+  body.prev-30 #prev-body .prev-col-dias>div{min-width:max(100%,calc(var(--prev-days)*88px))}
+}
 </style>
 </head>
 <body>
@@ -368,7 +382,6 @@ select:focus,input:focus,textarea:focus{border-color:var(--navy-l);box-shadow:0 
         <input type="date" id="escala-date" onchange="renderEscala()">
         <button class="btn btn-g" onclick="(()=>{const i=document.getElementById('escala-date');i.value=addDays(i.value||(()=>{i.value=today();return today()})(),1);renderEscala();})()" style="padding:6px 10px;font-size:.9rem">▶</button>
         <button class="btn btn-a" onclick="salvarEscala()">💾 Salvar</button>
-        <button class="gerar-btn" style="padding:8px 14px;font-size:.82rem" onclick="gerarEscalaAuto()">⚡ Gerar Auto</button>
       </div>
     </div>
     <div id="escala-body"></div>
@@ -467,7 +480,7 @@ select:focus,input:focus,textarea:focus{border-color:var(--navy-l);box-shadow:0 
 </section>
 
 </main>
-<footer style="text-align:center;padding:12px;font-size:.68rem;color:var(--muted);border-top:1px solid var(--border);margin-top:8px">© 2026 EscalaOP · v30.07</footer>
+<footer style="text-align:center;padding:12px;font-size:.68rem;color:var(--muted);border-top:1px solid var(--border);margin-top:8px">© 2026 EscalaOP · v30.14</footer>
 
 <!-- ══════════ MODAIS ══════════ -->
 
@@ -641,6 +654,7 @@ select:focus,input:focus,textarea:focus{border-color:var(--navy-l);box-shadow:0 
 <div class="modal-bg" id="modal-atrib">
 <div class="modal">
   <h3 id="atrib-title">Atribuir Rota</h3>
+  <div id="atrib-data-label" style="font-size:.82rem;color:var(--muted);margin:-6px 0 12px"></div>
   <input type="hidden" id="atrib-mot-id">
   <div class="fg"><label>Rota</label><select id="atrib-rota" style="width:100%"></select></div>
   <div class="fg"><label>Veículo</label><select id="atrib-vei" style="width:100%"></select></div>
@@ -657,6 +671,8 @@ select:focus,input:focus,textarea:focus{border-color:var(--navy-l);box-shadow:0 
   <h3 id="ar-title">Atribuir Rota</h3>
   <input type="hidden" id="ar-rota-id">
   <input type="hidden" id="ar-data">
+  <input type="hidden" id="ar-esc-id">
+  <div id="ar-data-label" style="font-size:.82rem;color:var(--muted);margin:-6px 0 12px"></div>
   <div class="fg"><label>Motorista</label><select id="ar-mot" style="width:100%" onchange="arAtualizarVeiculos()"><option value="">— Selecionar —</option></select></div>
   <div class="fg"><label>Veículo</label><select id="ar-vei" style="width:100%"><option value="">— Selecionar —</option></select></div>
   <div id="ar-aviso" style="font-size:.78rem;margin-top:4px"></div>
@@ -704,22 +720,39 @@ async function supa(table, method='GET', body=null, extra=''){
   const text=await res.text();
   return text ? JSON.parse(text) : null;
 }
- 
-// Busca todas as escalas em páginas para não parar no limite de 1.000 linhas do Supabase.
-async function carregarTodasEscalas(){
-  const todas=[];
-  let ultimoId=0;
+
+async function supaAll(table, extra=''){
+  const pageSize=500;
+  const rows=[];
+  const seenIds=new Set();
+  let from=0;
+  let total=null;
   while(true){
-    const pagina=await supa('escalas','GET',null,`?id=gt.${ultimoId}&order=id.asc&limit=500`);
-    if(!pagina||pagina.length===0) break;
-    todas.push(...pagina);
-    const proximoId=pagina[pagina.length-1].id;
-    if(!Number.isFinite(Number(proximoId))||Number(proximoId)<=ultimoId){
-      throw new Error('A paginação das escalas não avançou.');
-    }
-    ultimoId=Number(proximoId);
+    const to=from+pageSize-1;
+    const res=await fetch(`${SUPA_URL}/rest/v1/${table}${extra}`,{
+      headers:{
+        'apikey':SUPA_KEY,
+        'Authorization':`Bearer ${SUPA_KEY}`,
+        'Range-Unit':'items',
+        'Range':`${from}-${to}`,
+        'Prefer':'count=exact'
+      }
+    });
+    if(!res.ok){const err=await res.text();throw new Error(err||`Erro ao carregar ${table}`);}
+    const page=await res.json();
+    if(!Array.isArray(page)) throw new Error(`Resposta inválida ao carregar ${table}`);
+    if(page.length===0) break;
+    const novos=page.filter(row=>row?.id===undefined||!seenIds.has(String(row.id)));
+    if(novos.length===0) throw new Error(`A paginação de ${table} não avançou; a carga foi interrompida para evitar dados incompletos.`);
+    page.forEach(row=>{if(row?.id!==undefined)seenIds.add(String(row.id));});
+    rows.push(...page);
+    const cr=res.headers.get('content-range')||'';
+    const tm=cr.match(/\/(\d+)$/);
+    if(tm) total=parseInt(tm[1],10);
+    from+=page.length;
+    if(total!==null&&from>=total) break;
   }
-  return todas;
+  return rows;
 }
 
 // Cache local para performance (espelha dados do Supabase)
@@ -736,6 +769,14 @@ function daysAgo(n){const d=new Date();d.setDate(d.getDate()-n);return d.toISOSt
 function daysFromNow(n){const d=new Date();d.setDate(d.getDate()+n);return d.toISOString().slice(0,10)}
 function fmtDate(s){if(!s)return '—';const[y,m,d]=s.split('-');return`${d}/${m}/${y}`}
 function fmtDateShort(s){if(!s)return '';const[y,m,d]=s.split('-');return`${d}/${m}`}
+function escHtml(value){return String(value??'').replace(/[&<>"']/g,ch=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[ch]));}
+function atualizarStatusConexao(tipo,texto){
+  const dot=document.getElementById('conn-dot'),txt=document.getElementById('conn-txt');
+  if(!dot||!txt)return;
+  const cores={ok:'#53c878',warning:'#e5b845',error:'#e05a5a',loading:'#888'};
+  dot.style.background=cores[tipo]||cores.loading;
+  txt.textContent=texto;
+}
 function diffDays(a,b){return Math.round((new Date(b)-new Date(a))/(1000*86400))}
 function addDays(s,n){const d=new Date(s+'T12:00:00');d.setDate(d.getDate()+n);return d.toISOString().slice(0,10)}
 
@@ -818,6 +859,8 @@ function goPage(p,btn,source){
   }
   document.querySelectorAll('.page').forEach(x=>x.classList.remove('active'));
   const pageEl=document.getElementById('page-'+p); if(pageEl) pageEl.classList.add('active');
+  document.body.classList.toggle('prev-wide',p==='previsao'&&prevDias>7);
+  document.body.classList.toggle('prev-30',p==='previsao'&&prevDias===30);
   // Sync header nav
   document.querySelectorAll('.nav-tab').forEach(x=>x.classList.remove('active'));
   if(btn&&source!=='bnav') btn.classList.add('active');
@@ -918,7 +961,7 @@ function renderDashboard(){
     <div style="background:var(--surface);border-radius:var(--r2);padding:16px 18px;box-shadow:var(--sh);border:1px solid var(--border);border-left:4px solid var(--yellow)">
       <div style="font-size:.71rem;font-weight:600;text-transform:uppercase;letter-spacing:.5px;color:var(--muted);margin-bottom:6px">Férias / Afastados</div>
       <div style="font-size:2rem;font-weight:700;color:var(--yellow)">${mots.filter(m=>temBloqueioData(m.id,dt)).length}</div>
-      <div style="font-size:.74rem;color:var(--muted);margin-top:4px">${mots.filter(m=>temBloqueioData(m.id,dt)).map(m=>m.apelido||m.nome.split(' ')[0]).join(', ')||'Nenhum'}</div>
+      <div style="font-size:.74rem;color:var(--muted);margin-top:4px">${mots.filter(m=>temBloqueioData(m.id,dt)).map(m=>escHtml(m.apelido||m.nome.split(' ')[0])).join(', ')||'Nenhum'}</div>
     </div>
     <div style="background:var(--surface);border-radius:var(--r2);padding:16px 18px;box-shadow:var(--sh);border:1px solid var(--border);border-left:4px solid var(--purple)">
       <div style="font-size:.71rem;font-weight:600;text-transform:uppercase;letter-spacing:.5px;color:var(--muted);margin-bottom:6px">Veículos em Manutenção</div>
@@ -939,8 +982,8 @@ function renderDashboard(){
     const m=mots.find(x=>x.id===sp.plantao);
     if(m) gridHtml+=`<div class="mot-card plantao">
       <div class="mot-status-bar" style="background:var(--amber)"></div>
-      <div class="mot-nome">${nomeV(m)}</div>
-      <div class="mot-tipo">${tipoV(m)}</div>
+      <div class="mot-nome">${escHtml(nomeV(m))}</div>
+      <div class="mot-tipo">${escHtml(tipoV(m))}</div>
       <div class="mot-badge-area"><span class="b ba">⚡ Plantão</span></div>
     </div>`;
   }
@@ -949,8 +992,8 @@ function renderDashboard(){
     const m=mots.find(x=>x.id===sid);
     if(m) gridHtml+=`<div class="mot-card sobreaviso">
       <div class="mot-status-bar" style="background:var(--blue)"></div>
-      <div class="mot-nome">${nomeV(m)}</div>
-      <div class="mot-tipo">${tipoV(m)}</div>
+      <div class="mot-nome">${escHtml(nomeV(m))}</div>
+      <div class="mot-tipo">${escHtml(tipoV(m))}</div>
       <div class="mot-badge-area"><span class="b bbl">📡 Sobre Aviso</span></div>
     </div>`;
   });
@@ -960,8 +1003,8 @@ function renderDashboard(){
     const alJornada=alertaJornada(m.id, today());
     gridHtml+=`<div class="mot-card disponivel">
       <div class="mot-status-bar" style="background:var(--green)"></div>
-      <div class="mot-nome">${nomeV(m)}</div>
-      <div class="mot-tipo">${tipoV(m)}</div>
+      <div class="mot-nome">${escHtml(nomeV(m))}</div>
+      <div class="mot-tipo">${escHtml(tipoV(m))}</div>
       <div class="mot-badge-area"><span class="b bg">🟢 Livre</span></div>
       <div class="mot-rotas-count" style="color:${alJornada?.nivel==='critico'?'var(--red)':alJornada?.nivel==='aviso'?'#c9920a':'var(--muted)'}">${
         diasCons===0?'Descansando':
@@ -989,17 +1032,17 @@ function renderDashboard(){
       if(!m)return;
       gridHtml+=`<div class="mot-card" style="border-color:var(--navy)">
         <div class="mot-status-bar" style="background:var(--navy)"></div>
-        <div class="mot-nome">${nomeV(m)}</div>
-        <div class="mot-tipo">${tipoV(m)}</div>
-        <div class="mot-badge-area"><span class="b bn">🚛 ${r?r.nome:'—'}</span></div>
+        <div class="mot-nome">${escHtml(nomeV(m))}</div>
+        <div class="mot-tipo">${escHtml(tipoV(m))}</div>
+        <div class="mot-badge-area"><span class="b bn">🚛 ${r?escHtml(r.nome):'—'}</span></div>
       </div>`;
     });
     if(sp.soro){
       const m=mots.find(x=>x.id===sp.soro);
       if(m) gridHtml+=`<div class="mot-card" style="border-color:var(--green)">
         <div class="mot-status-bar" style="background:var(--green)"></div>
-        <div class="mot-nome">${nomeV(m)}</div>
-        <div class="mot-tipo">${tipoV(m)}</div>
+        <div class="mot-nome">${escHtml(nomeV(m))}</div>
+        <div class="mot-tipo">${escHtml(tipoV(m))}</div>
         <div class="mot-badge-area"><span class="b bg">🥛 Levar Soro</span></div>
       </div>`;
     }
@@ -1007,8 +1050,8 @@ function renderDashboard(){
       const m=mots.find(x=>x.id===sp.socorro);
       if(m) gridHtml+=`<div class="mot-card" style="border-color:var(--red)">
         <div class="mot-status-bar" style="background:var(--red)"></div>
-        <div class="mot-nome">${nomeV(m)}</div>
-        <div class="mot-tipo">${tipoV(m)}</div>
+        <div class="mot-nome">${escHtml(nomeV(m))}</div>
+        <div class="mot-tipo">${escHtml(tipoV(m))}</div>
         <div class="mot-badge-area"><span class="b br">🆘 Socorro</span></div>
       </div>`;
     }
@@ -1024,8 +1067,8 @@ function renderDashboard(){
       const lbl=motivoIndisp(m,dt);
       gridHtml+=`<div class="mot-card indisponivel">
         <div class="mot-status-bar" style="background:var(--red)"></div>
-        <div class="mot-nome">${nomeV(m)}</div>
-        <div class="mot-tipo">${tipoV(m)}</div>
+        <div class="mot-nome">${escHtml(nomeV(m))}</div>
+        <div class="mot-tipo">${escHtml(tipoV(m))}</div>
         <div class="mot-badge-area"><span class="b br">🔴 ${lbl}</span></div>
       </div>`;
     });
@@ -1041,13 +1084,13 @@ function renderDashboard(){
   const colabs=mots.filter(m=>m.tipo!=='Agregado'&&m.tipo!=='Apoio'&&m.status==='Ativo');
   colabs.forEach(m=>{
     const al=alertaJornada(m.id,dt);
-    if(al&&al.nivel==='critico') al2+=`<div class="alert w" style="border-left-color:var(--red)">🔴 <b>${nomeV(m)}</b>: ${al.msg}</div>`;
-    else if(al) al2+=`<div class="alert i">⚠️ <b>${nomeV(m)}</b>: ${al.msg}</div>`;
+    if(al&&al.nivel==='critico') al2+=`<div class="alert w" style="border-left-color:var(--red)">🔴 <b>${escHtml(nomeV(m))}</b>: ${al.msg}</div>`;
+    else if(al) al2+=`<div class="alert i">⚠️ <b>${escHtml(nomeV(m))}</b>: ${al.msg}</div>`;
   });
   if(!sp.plantao) al+=`<div class="alert w">⚡ Nenhum motorista de plantão definido hoje.</div>`;
   if(!sp.sobreaviso.length) al+=`<div class="alert i">📡 Nenhum motorista de sobre aviso definido hoje.</div>`;
-  if(naoEsc.length) al+=`<div class="alert w">⚠️ ${naoEsc.length} rota(s) sem motorista: ${naoEsc.map(r=>r.nome).join(', ')}</div>`;
-  if(manut.length) al+=`<div class="alert w">🔧 ${manut.map(v=>`Frota ${v.frota}`).join(', ')} em manutenção.</div>`;
+  if(naoEsc.length) al+=`<div class="alert w">⚠️ ${naoEsc.length} rota(s) sem motorista: ${naoEsc.map(r=>escHtml(r.nome)).join(', ')}</div>`;
+  if(manut.length) al+=`<div class="alert w">🔧 ${manut.map(v=>`Frota ${escHtml(v.frota)}`).join(', ')} em manutenção.</div>`;
   const alFull=al2+al;
   document.getElementById('dash-alertas').innerHTML=alFull||'<div class="alert s">✅ Sem alertas operacionais.</div>';
 
@@ -1056,15 +1099,15 @@ function renderDashboard(){
     const esc=escalasHoje.find(e=>e.rota_id===r.id&&e.papel==='rota');
     const m=esc?mots.find(x=>x.id===esc.motorista_id):null;
     return`<div style="display:flex;justify-content:space-between;align-items:center;padding:6px 0;border-bottom:1px solid var(--border)">
-      <span><b>${r.nome}</b> <span class="b bz" style="padding:2px 6px">${r.intervalo}d</span></span>
-      <span>${m?`<span class="b bg">${nomeV(m)}</span>`:'<span class="b br">Sem motorista</span>'}</span>
+      <span><b>${escHtml(r.nome)}</b> <span class="b bz" style="padding:2px 6px">${r.intervalo}d</span></span>
+      <span>${m?`<span class="b bg">${escHtml(nomeV(m))}</span>`:'<span class="b br">Sem motorista</span>'}</span>
     </div>`;
   }).join(''):'<div class="alert s">Nenhuma rota prevista hoje.</div>';
 
   // Manutenção
   document.getElementById('dash-manut').innerHTML=manut.length?manut.map(v=>`
     <div style="padding:6px 0;border-bottom:1px solid var(--border)">
-      <b>Frota ${v.frota}</b> — ${v.modelo}
+      <b>Frota ${escHtml(v.frota)}</b> — ${escHtml(v.modelo)}
       ${v.manutObs?`<div style="font-size:.74rem;color:var(--muted)">${v.manutObs}</div>`:''}
     </div>`).join(''):'<div class="alert s">Todos os veículos operacionais.</div>';
 }
@@ -1104,7 +1147,7 @@ function renderEscalaPorRota(){
 
   const motOpts=(selId)=>{
     let o='<option value="">— Motorista —</option>';
-    disp.forEach(m=>o+=`<option value="${m.id}" ${m.id===selId?'selected':''}>${nomeV(m)}</option>`);
+    disp.forEach(m=>o+=`<option value="${m.id}" ${m.id===selId?'selected':''}>${escHtml(nomeV(m))}</option>`);
     return o;
   };
   const veiOpts=(selId, motId)=>{
@@ -1113,7 +1156,7 @@ function renderEscalaPorRota(){
     veics.filter(v=>v.status==='ativo')
       .filter(v=>motId?(isAgg?v.id===0:v.id!==0):true)
       .sort((a,b)=>a.frota.localeCompare(b.frota,'pt-BR',{numeric:true}))
-      .forEach(v=>o+=`<option value="${v.id}" ${v.id===selId?'selected':''}>${v.frota} — ${v.modelo}</option>`);
+      .forEach(v=>o+=`<option value="${v.id}" ${v.id===selId?'selected':''}>${escHtml(v.frota)} — ${escHtml(v.modelo)}</option>`);
     return o;
   };
 
@@ -1129,7 +1172,7 @@ function renderEscalaPorRota(){
     const escId=esc?.id||null;
 
     html+=`<div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:4px;padding:5px 10px;border-bottom:1px solid var(--border);align-items:center">
-      <div style="font-size:.82rem;font-weight:600">${r.nome} <span style="color:var(--muted);font-weight:400;font-size:.7rem">${r.intervalo}d</span></div>
+      <div style="font-size:.82rem;font-weight:600">${escHtml(r.nome)} <span style="color:var(--muted);font-weight:400;font-size:.7rem">${r.intervalo}d</span></div>
       <div>
         <select style="width:100%;font-size:.78rem;padding:4px 8px;min-height:30px"
           onchange="escalaRotaChangeMot(${r.id},this.value,'${dt}',${escId||'null'})">
@@ -1151,6 +1194,17 @@ function renderEscalaPorRota(){
 
 async function escalaRotaChangeMot(rotaId, motId, dt, escId){
   const motIdInt=parseInt(motId)||null;
+  if(motIdInt){
+    const escalasAtuais=DB.get('escalas');
+    const escalaAtual=escId?escalasAtuais.find(e=>e.id===escId):null;
+    if(!escalaAtual||escalaAtual.motorista_id!==motIdInt){
+      const alerta=alertaJornada(motIdInt,dt);
+      if(alerta&&!confirm(`${alerta.msg}. Deseja continuar com esta escala?`)){
+        renderEscalaPorRota();
+        return;
+      }
+    }
+  }
   try{
     if(escId){
       // Atualizar existente
@@ -1203,7 +1257,7 @@ function renderSobreAvisoChips(ids, disp){
     const m=mots.find(x=>x.id===id);
     if(!m) return '';
     return`<span style="display:inline-flex;align-items:center;gap:6px;background:#dbeafe;border:1px solid var(--blue);border-radius:20px;padding:4px 12px;font-size:.78rem;font-weight:600;color:#1a4a8a">
-      ${nomeV(m)}
+      ${escHtml(nomeV(m))}
       <button onclick="removeSobreAviso(${id})" style="background:none;border:none;cursor:pointer;color:#c0392b;font-size:.9rem;padding:0;line-height:1">✕</button>
     </span>`;
   }).join('');
@@ -1212,7 +1266,7 @@ function renderSobreAvisoChips(ids, disp){
     sel.innerHTML='<option value="">+ Adicionar motorista de sobre aviso</option>';
     [...(disp||DB.get('motoristas'))].sort((a,b)=>nomeV(a).localeCompare(nomeV(b),'pt-BR'))
       .filter(m=>!_sobreAvisoIds.includes(m.id))
-      .forEach(m=>sel.innerHTML+=`<option value="${m.id}">${nomeV(m)}</option>`);
+      .forEach(m=>sel.innerHTML+=`<option value="${m.id}">${escHtml(nomeV(m))}</option>`);
   }
 }
 
@@ -1270,7 +1324,7 @@ function renderEscalaPorMotorista(){
   const dispNaoEscalados=disp.filter(m=>!motEscaladosRota.has(m.id));
   const mSel=id=>{
     let o='<option value="">— Selecionar —</option>';
-    [...dispNaoEscalados].sort((a,b)=>nomeV(a).localeCompare(nomeV(b),'pt-BR')).forEach(m=>o+=`<option value="${m.id}" ${m.id===id?'selected':''}>${nomeV(m)}</option>`);
+    [...dispNaoEscalados].sort((a,b)=>nomeV(a).localeCompare(nomeV(b),'pt-BR')).forEach(m=>o+=`<option value="${m.id}" ${m.id===id?'selected':''}>${escHtml(nomeV(m))}</option>`);
     return o;
   };
   // Preencher plantão / sobre aviso / soro / socorro SEM disparar onchange
@@ -1314,14 +1368,14 @@ function renderEscalaPorMotorista(){
     const linhas=escLinhas[m.id]||[];
     const veicPrinc=linhas[0]?.veiculo_id;
     const veicsAtvs=veiculosParaMot(m.id);
-    const veiOpts=[...veicsAtvs].sort((a,b)=>a.frota.localeCompare(b.frota,'pt-BR',{numeric:true})).map(v=>`<option value="${v.id}" ${v.id===veicPrinc?'selected':''}>${v.frota} — ${v.modelo}</option>`).join('');
+    const veiOpts=[...veicsAtvs].sort((a,b)=>a.frota.localeCompare(b.frota,'pt-BR',{numeric:true})).map(v=>`<option value="${v.id}" ${v.id===veicPrinc?'selected':''}>${escHtml(v.frota)} — ${escHtml(v.modelo)}</option>`).join('');
 
     const isEnc=isEncadeada(m.id,dt);
     const rotasChips=linhas.map((l,idx)=>{
       const r=rotas.find(x=>x.id===l.rota_id);
       const encBadge=isEnc&&idx===1?` <span class="b bp" style="padding:1px 4px;font-size:.62rem">⛺+1d</span>`:'';
       return`<span class="rota-chip assigned" onclick="openEditEsc(${l.esc_id})" title="${isEnc&&idx===1?'Rota do dia seguinte (pernoite)':'Clique para editar'}">
-        ${r?r.nome:'?'}${r?` <span style="opacity:.55;font-size:.65rem">${r.intervalo}d</span>`:''}${encBadge} <span style="opacity:.5;font-size:.65rem">✎</span>
+        ${r?escHtml(r.nome):'?'}${r?` <span style="opacity:.55;font-size:.65rem">${r.intervalo}d</span>`:''}${encBadge} <span style="opacity:.5;font-size:.65rem">✎</span>
       </span>`;
     }).join('');
 
@@ -1337,7 +1391,7 @@ function renderEscalaPorMotorista(){
 
     html+=`<div class="esc-mot-row">
       <div style="line-height:1.2">
-        <div class="mot-label">${nomeV(m)}${(()=>{const al=alertaJornada(m.id,dt);return al?`<span style="font-size:.62rem;font-weight:700;margin-left:4px;color:${al.nivel==='critico'?'var(--red)':'#c9920a'}">${al.nivel==='critico'?'🔴':'⚠️'}</span>`:''})()}</div>
+        <div class="mot-label">${escHtml(nomeV(m))}${(()=>{const al=alertaJornada(m.id,dt);return al?`<span style="font-size:.62rem;font-weight:700;margin-left:4px;color:${al.nivel==='critico'?'var(--red)':'#c9920a'}">${al.nivel==='critico'?'🔴':'⚠️'}</span>`:''})()}</div>
         <div style="font-size:.68rem;color:var(--muted)">${isPlantao?'⚡ ':''}${isSobreaviso?'📡 ':''}${totalRot}d${(()=>{const al=alertaJornada(m.id,dt);return al?`<span style="color:${al.nivel==='critico'?'var(--red)':'#c9920a'}"> · ${al.msg}</span>`:''})()}</div>
       </div>
       <div class="rotas-do-dia">${rotasChips||'<span style="color:var(--muted);font-size:.76rem">—</span>'}${addBtn}</div>
@@ -1354,7 +1408,7 @@ function renderEscalaPorMotorista(){
   const motIndispComEsc=mots.filter(m=>motIndisponivel(m.id,dt)&&motIdsEsc.has(m.id));
   if(motIndispComEsc.length){
     html+=`<div style="padding:8px 14px;background:#fff8e6;font-size:.78rem;color:#7a5200;border-top:1px solid var(--border)">
-      ⚠️ Há escalas salvas para motoristas indisponíveis hoje: ${motIndispComEsc.map(m=>nomeV(m)).join(', ')}
+      ⚠️ Há escalas salvas para motoristas indisponíveis hoje: ${motIndispComEsc.map(m=>escHtml(nomeV(m))).join(', ')}
     </div>`;
   }
 
@@ -1384,16 +1438,24 @@ async function salvarSpecial(){
   const socorroId =parseInt(document.getElementById('sel-socorro').value)||null;
   const papeis=['plantao','soro','socorro'];
   try{
-    await supa('escalas','DELETE',null,`?data=eq.${dt}&papel=in.(plantao,soro,socorro)`);
-    let escalas=DB.get('escalas').filter(e=>!(e.data===dt&&papeis.includes(e.papel)));
-    const add=async(motId,papel)=>{
-      if(!motId)return;
-      const r=await syncEscala({data:dt,rota_id:null,motorista_id:motId,veiculo_id:null,papel},true);
-      if(r)escalas.push(r);
-    };
-    await add(plantaoId,'plantao');
-    await add(soroId,'soro');
-    await add(socorroId,'socorro');
+    const atuais=DB.get('escalas');
+    const antigas=atuais.filter(e=>e.data===dt&&papeis.includes(e.papel));
+    const escalas=atuais.filter(e=>!(e.data===dt&&papeis.includes(e.papel)));
+    const manter=new Set();
+    for(const [motId,papel] of [[plantaoId,'plantao'],[soroId,'soro'],[socorroId,'socorro']]){
+      if(!motId) continue;
+      const existente=antigas.find(e=>e.papel===papel&&!manter.has(e.id));
+      if(existente){
+        const atualizado={...existente,motorista_id:motId};
+        const salvo=await syncEscala(atualizado,false);
+        escalas.push(salvo||atualizado);
+        manter.add(existente.id);
+      }else{
+        const criado=await syncEscala({data:dt,rota_id:null,motorista_id:motId,veiculo_id:null,papel},true);
+        if(criado) escalas.push(criado);
+      }
+    }
+    for(const antiga of antigas) if(!manter.has(antiga.id)) await deleteEscala(antiga.id);
     DB.set('escalas',escalas);
     // Atualizar apenas os selects sem rerender tudo (evita loop)
     const dtAtual=document.getElementById('escala-date').value||today();
@@ -1401,7 +1463,7 @@ async function salvarSpecial(){
     const dispAtual=motDisp(dtAtual);
     const mSel2=id=>{
       let o='<option value="">— Selecionar —</option>';
-      [...dispAtual].sort((a,b)=>nomeV(a).localeCompare(nomeV(b),'pt-BR')).forEach(m=>o+=`<option value="${m.id}" ${m.id===id?'selected':''}>${nomeV(m)}</option>`);
+      [...dispAtual].sort((a,b)=>nomeV(a).localeCompare(nomeV(b),'pt-BR')).forEach(m=>o+=`<option value="${m.id}" ${m.id===id?'selected':''}>${escHtml(nomeV(m))}</option>`);
       return o;
     };
     document.getElementById('sel-plantao').innerHTML=mSel2(spAtual.plantao);
@@ -1418,6 +1480,7 @@ function openAtrib(motId){
   _atribDt=document.getElementById('escala-date').value||today();
   const mot=DB.get('motoristas').find(x=>x.id===motId);
   document.getElementById('atrib-title').textContent=`Atribuir Rota — ${mot?nomeV(mot):''}`;
+  document.getElementById('atrib-data-label').textContent=`📅 Data da escala: ${fmtDate(_atribDt)}`;
   document.getElementById('atrib-mot-id').value=motId;
   // Pré-selecionar veículo fixo do motorista se existir
   const motFixoVei=mot?.veiculo_fixo_id||null;
@@ -1439,7 +1502,7 @@ function openAtrib(motId){
     selR.innerHTML+='<optgroup label="── Previstas para hoje ──">';
     previstas.forEach(r=>{
       const expTxt=(c=>c===0?'Nunca fez':c<=2?'Em treinamento':c<=10?'Conhece':'Especialista')(countRM(motId,r.id));
-      selR.innerHTML+=`<option value="${r.id}">${r.nome} — ${expTxt}</option>`;
+      selR.innerHTML+=`<option value="${r.id}">${escHtml(r.nome)} — ${expTxt}</option>`;
     });
     selR.innerHTML+='</optgroup>';
   }
@@ -1447,7 +1510,7 @@ function openAtrib(motId){
     selR.innerHTML+='<optgroup label="── Outras rotas ──">';
     outras.forEach(r=>{
       const expTxt=(c=>c===0?'Nunca fez':c<=2?'Em treinamento':c<=10?'Conhece':'Especialista')(countRM(motId,r.id));
-      selR.innerHTML+=`<option value="${r.id}">${r.nome} — ${expTxt}</option>`;
+      selR.innerHTML+=`<option value="${r.id}">${escHtml(r.nome)} — ${expTxt}</option>`;
     });
     selR.innerHTML+='</optgroup>';
   }
@@ -1456,11 +1519,13 @@ function openAtrib(motId){
     const rId=parseInt(this.value);
     if(!rId){document.getElementById('atrib-exp').innerHTML='';return;}
     document.getElementById('atrib-exp').innerHTML=expertise(countRM(motId,rId));
+    const alJornada=alertaJornada(motId,_atribDt);
+    if(alJornada) document.getElementById('atrib-exp').innerHTML+=` <span style="color:#c07000;font-size:.75rem">⚠️ ${alJornada.msg}</span>`;
     // Se rota tem motorista fixo diferente do atual, avisar
     const rotaObj=DB.get('rotas').find(r=>r.id===rId);
     if(rotaObj?.motorista_fixo&&rotaObj.motorista_fixo!==motId){
       const mFixo=DB.get('motoristas').find(m=>m.id===rotaObj.motorista_fixo);
-      if(mFixo) document.getElementById('atrib-exp').innerHTML+=` <span style="color:#c9920a;font-size:.73rem">⚠️ Motorista fixo: ${nomeV(mFixo)}</span>`;
+      if(mFixo) document.getElementById('atrib-exp').innerHTML+=` <span style="color:#c9920a;font-size:.73rem">⚠️ Motorista fixo: ${escHtml(nomeV(mFixo))}</span>`;
     }
   };
   // Se motorista é agregado, pre-selecionar AGREGADO no veículo
@@ -1472,7 +1537,7 @@ function openAtrib(motId){
 
   const selV=document.getElementById('atrib-vei');
   selV.innerHTML='<option value="">— Veículo —</option>';
-  veiculosParaMot(motId).sort((a,b)=>a.frota.localeCompare(b.frota,'pt-BR',{numeric:true})).forEach(v=>selV.innerHTML+=`<option value="${v.id}">${v.frota} — ${v.modelo}</option>`);
+  veiculosParaMot(motId).sort((a,b)=>a.frota.localeCompare(b.frota,'pt-BR',{numeric:true})).forEach(v=>selV.innerHTML+=`<option value="${v.id}">${escHtml(v.frota)} — ${escHtml(v.modelo)}</option>`);
   // Auto-selecionar veículo: agg para agregados, ou veículo fixo se cadastrado
   const motParaAtrib=DB.get('motoristas').find(x=>x.id===motId);
   if(motParaAtrib&&motParaAtrib.tipo==='Agregado'){
@@ -1489,6 +1554,8 @@ async function confirmarAtrib(){
   const _rv=document.getElementById('atrib-vei').value; const veiId=(_rv===''||_rv===null)?null:parseInt(_rv);
   const dt=_atribDt||today();
   if(!rotaId){alert('Selecione uma rota.');return;}
+  const alJornada=alertaJornada(motId,dt);
+  if(alJornada&&!confirm(`${alJornada.msg}. Deseja continuar com esta escala?`)) return;
   const _btnCA=document.querySelector('#modal-atrib .btn-p');
   if(_btnCA)_btnCA.disabled=true;
   const _jaExisteCA=DB.get('escalas').find(e=>e.data===dt&&e.rota_id===rotaId&&e.motorista_id===motId&&e.papel==='rota');
@@ -1510,26 +1577,41 @@ async function confirmarAtrib(){
   finally{if(_btnCA)_btnCA.disabled=false;}
 }
 
-function openAtribRota(rotaId, data){
+function openAtribRota(rotaId, data, escId=null, dataClicada=data){
   const rota=DB.get('rotas').find(r=>r.id===rotaId);
   if(!rota) return;
+  const diaExibido=dataClicada||data;
+  const escExistente=escId?DB.get('escalas').find(e=>e.id===escId):null;
+  if(escExistente) data=escExistente.data;
   document.getElementById('ar-rota-id').value=rotaId;
   document.getElementById('ar-data').value=data;
-  document.getElementById('ar-title').textContent=`Escalar: ${rota.nome}`;
+  document.getElementById('ar-esc-id').value=escExistente?escExistente.id:'';
+  document.getElementById('ar-title').textContent=escExistente?`Editar escala: ${rota.nome}`:`Escalar: ${rota.nome}`;
+  document.getElementById('ar-data-label').textContent=diaExibido!==data
+    ?`📅 Dia clicado: ${fmtDate(diaExibido)} · Registro da escala: ${fmtDate(data)}`
+    :`📅 Data da escala: ${fmtDate(data)}`;
   document.getElementById('ar-aviso').textContent='';
 
   // Motoristas disponíveis na data, excluindo quem já tem rota nesse dia
   const dispNaData=motDisp(data);
   const jaEscalados=new Set(DB.get('escalas').filter(e=>e.data===data&&e.papel==='rota').map(e=>e.motorista_id));
-  const candidatos=dispNaData.filter(m=>!jaEscalados.has(m.id));
+  const candidatos=dispNaData.filter(m=>!jaEscalados.has(m.id)||m.id===escExistente?.motorista_id);
+  if(escExistente&&!candidatos.some(m=>m.id===escExistente.motorista_id)){
+    const motAtual=DB.get('motoristas').find(m=>m.id===escExistente.motorista_id);
+    if(motAtual) candidatos.push(motAtual);
+  }
 
   const selMot=document.getElementById('ar-mot');
   selMot.innerHTML='<option value="">— Selecionar —</option>';
   [...candidatos].sort((a,b)=>nomeV(a).localeCompare(nomeV(b),'pt-BR')).forEach(m=>{
-    const bloqueado=precisaFolga(m.id,data);
-    selMot.innerHTML+=`<option value="${m.id}" ${bloqueado?'disabled style="color:#aaa"':''}>${nomeV(m)}${bloqueado?' 🔴 folga obrigatória':''}</option>`;
+    selMot.innerHTML+=`<option value="${m.id}" ${m.id===escExistente?.motorista_id?'selected':''}>${escHtml(nomeV(m))}</option>`;
   });
   document.getElementById('ar-vei').innerHTML='<option value="">— Selecionar —</option>';
+  document.getElementById('ar-vei').value='';
+  if(escExistente){
+    arAtualizarVeiculos();
+    document.getElementById('ar-vei').value=escExistente.veiculo_id??'';
+  }
   openModal('modal-atrib-rota');
 }
 
@@ -1542,14 +1624,9 @@ function arAtualizarVeiculos(){
   aviso.textContent='';
   if(!motId) return;
 
-  // Bloquear se 7º dia consecutivo
-  if(precisaFolga(motId,data)){
-    aviso.innerHTML='<span style="color:#c0392b;font-weight:600">🔴 Folga obrigatória — este motorista atingiu 6 dias consecutivos.</span>';
-    return;
-  }
-  // Alerta amarelo
+  // Avisar ao escalar para o sexto dia consecutivo; a decisão de continuar é do usuário.
   const alerta=alertaJornada(motId,data);
-  if(alerta) aviso.innerHTML=`<span style="color:#c07000">⚠️ ${alerta.msg}</span>`;
+  if(alerta) aviso.innerHTML=`<span style="color:#c07000;font-weight:600">⚠️ ${alerta.msg}</span>`;
 
   // Veículos disponíveis (sem manutenção) filtrados pelo tipo do motorista
   const m=DB.get('motoristas').find(x=>x.id===motId);
@@ -1559,22 +1636,39 @@ function arAtualizarVeiculos(){
     if(isAgg) return v.id===0;
     return v.id!==0&&v.status!=='inativo';
   });
-  veicsDisp.forEach(v=>selVei.innerHTML+=`<option value="${v.id}">${v.frota}${v.modelo?' — '+v.modelo:''}</option>`);
+  veicsDisp.forEach(v=>selVei.innerHTML+=`<option value="${v.id}">${escHtml(v.frota)}${v.modelo?' — '+escHtml(v.modelo):''}</option>`);
 }
 
 async function confirmarAtribRota(){
   const rotaId=parseInt(document.getElementById('ar-rota-id').value);
   const data=document.getElementById('ar-data').value;
+  const escId=parseInt(document.getElementById('ar-esc-id').value)||null;
   const motId=parseInt(document.getElementById('ar-mot').value)||null;
   const _rv=document.getElementById('ar-vei').value;
   const veiId=(_rv===''||_rv===null)?null:parseInt(_rv);
   if(!motId){alert('Selecione um motorista.');return;}
-  if(precisaFolga(motId,data)){alert('Folga obrigatória — não é possível escalar este motorista.');return;}
+  if(!escId){
+    const alerta=alertaJornada(motId,data);
+    if(alerta&&!confirm(`${alerta.msg}. Deseja continuar com esta escala?`)) return;
+  }
   const _btnCAR=document.querySelector('#modal-atrib-rota .btn-p');
   if(_btnCAR)_btnCAR.disabled=true;
-  const _jaExisteCAR=DB.get('escalas').find(e=>e.data===data&&e.rota_id===rotaId&&e.motorista_id===motId&&e.papel==='rota');
+  const _jaExisteCAR=DB.get('escalas').find(e=>e.data===data&&e.rota_id===rotaId&&e.motorista_id===motId&&e.papel==='rota'&&e.id!==escId);
   if(_jaExisteCAR){showToast('Esta escala já existe para este motorista nesta rota.','warn');if(_btnCAR)_btnCAR.disabled=false;return;}
   try{
+    if(escId){
+      const escalas=DB.get('escalas');
+      const i=escalas.findIndex(e=>e.id===escId);
+      if(i<0) throw new Error('A escala não foi encontrada.');
+      const atualizada={...escalas[i],motorista_id:motId,veiculo_id:veiId};
+      const salva=await syncEscala(atualizada,false);
+      escalas[i]=salva||atualizada;
+      DB.set('escalas',escalas);
+      closeModal('modal-atrib-rota');
+      renderPrevisaoRota();
+      showToast('Escala atualizada!','success');
+      return;
+    }
     const novaEsc={data,rota_id:rotaId,motorista_id:motId,veiculo_id:veiId,papel:'rota'};
     const created=await syncEscala(novaEsc,true);
     const escalas=DB.get('escalas');
@@ -1608,7 +1702,7 @@ function renderHistorico(filterDate){
       e.papel==='soro'?'<span class="b bg">🥛 Soro</span>':
       e.papel==='socorro'?'<span class="b br">🆘 Socorro</span>':
       '<span class="b bn">Rota</span>';
-    return`<tr><td>${fmtDate(e.data)}</td><td>${m?nomeV(m):'?'}</td><td>${r?r.nome:'—'}</td><td>${v?`${v.frota}`:'—'}</td><td>${papelBadge}</td></tr>`;
+    return`<tr><td>${fmtDate(e.data)}</td><td>${m?escHtml(nomeV(m)):'?'}</td><td>${r?escHtml(r.nome):'—'}</td><td>${v?escHtml(v.frota):'—'}</td><td>${papelBadge}</td></tr>`;
   }).join('')||'<tr><td colspan="5" class="empty">Nenhum registro.</td></tr>';
 }
 
@@ -1620,11 +1714,11 @@ function openEditEsc(escId){
   document.getElementById('mee-title').textContent=`Editar: ${r?r.nome:'Rota'}`;
   document.getElementById('ee-id').value=escId;
   const rSel=document.getElementById('ee-rota');
-  rSel.innerHTML=DB.get('rotas').map(rt=>`<option value="${rt.id}" ${rt.id===esc.rota_id?'selected':''}>${rt.nome}</option>`).join('');
+  rSel.innerHTML=DB.get('rotas').map(rt=>`<option value="${rt.id}" ${rt.id===esc.rota_id?'selected':''}>${escHtml(rt.nome)}</option>`).join('');
   const mSel=document.getElementById('ee-mot');
-  mSel.innerHTML=[...DB.get('motoristas')].sort((a,b)=>nomeV(a).localeCompare(nomeV(b),'pt-BR')).map(m=>`<option value="${m.id}" ${m.id===esc.motorista_id?'selected':''}>${nomeV(m)}</option>`).join('');
+  mSel.innerHTML=[...DB.get('motoristas')].sort((a,b)=>nomeV(a).localeCompare(nomeV(b),'pt-BR')).map(m=>`<option value="${m.id}" ${m.id===esc.motorista_id?'selected':''}>${escHtml(nomeV(m))}</option>`).join('');
   const vSel=document.getElementById('ee-vei');
-  vSel.innerHTML='<option value="">— Veículo —</option>'+[...DB.get('veiculos')].sort((a,b)=>a.frota.localeCompare(b.frota,'pt-BR',{numeric:true})).map(v=>`<option value="${v.id}" ${v.id===esc.veiculo_id?'selected':''}>${v.frota} — ${v.modelo}${v.status==='manutencao'?' 🔧':''}</option>`).join('');
+  vSel.innerHTML='<option value="">— Veículo —</option>'+[...DB.get('veiculos')].sort((a,b)=>a.frota.localeCompare(b.frota,'pt-BR',{numeric:true})).map(v=>`<option value="${v.id}" ${v.id===esc.veiculo_id?'selected':''}>${escHtml(v.frota)} — ${escHtml(v.modelo)}${v.status==='manutencao'?' 🔧':''}</option>`).join('');
   openModal('modal-edit-esc');
 }
 async function saveEscItem(){
@@ -1687,7 +1781,13 @@ function emPernoiteEncadeado(motId, dt){
 // Calcula dias consecutivos trabalhados até uma data
 function diasConsecutivos(motId, ateData){
   const escalas=DB.get('escalas').filter(e=>e.motorista_id===motId&&e.papel==='rota');
-  const diasComRota=new Set(escalas.filter(e=>e.papel==='rota').map(e=>e.data));
+  const rotas=DB.get('rotas')||[];
+  const diasComRota=new Set();
+  escalas.forEach(e=>{
+    const rota=rotas.find(r=>r.id===e.rota_id);
+    const duracao=Math.max(1,parseInt(rota?.duracao,10)||1);
+    for(let i=0;i<duracao;i++) diasComRota.add(addDays(e.data,i));
+  });
   let count=0;
   let d=ateData;
   while(diasComRota.has(d)){
@@ -1697,85 +1797,13 @@ function diasConsecutivos(motId, ateData){
   return count;
 }
 
-// Verifica se motorista precisa de folga obrigatória
-function precisaFolga(motId, dt){
-  const m=DB.get('motoristas').find(x=>x.id===motId);
-  if(!m||m.tipo==='Agregado') return false; // agregados sem limite
-  return diasConsecutivos(motId, addDays(dt,-1)) >= 6; // no 7º dia = folga obrigatória
-}
-
-// Alerta: 5 ou 6 dias seguidos
+// Avisar ao propor o 6º dia consecutivo ou qualquer dia além dele.
 function alertaJornada(motId, dt){
   const m=DB.get('motoristas').find(x=>x.id===motId);
   if(!m||m.tipo==='Agregado') return null;
   const cons=diasConsecutivos(motId, addDays(dt,-1));
-  if(cons>=7) return {nivel:'critico', msg:`${cons}d seguidos — FOLGA OBRIGATÓRIA`};
-  if(cons>=5) return {nivel:'aviso', msg:`${cons}d seguidos — atenção`};
+  if(cons>=5) return {nivel:'aviso', msg:`${cons} dias seguidos — esta escala será o ${cons+1}º dia consecutivo`};
   return null;
-}
-
-// ══════════ GERAR AUTO ══════════
-async function gerarEscalaAuto(){
-  const dt=document.getElementById('escala-date')?.value||today();
-  const rotasHoje=DB.get('rotas').filter(r=>r.ativa==1); // todas as rotas ativas
-  const disp=motDisp(dt).filter(m=>!precisaFolga(m.id,dt));
-  
-  if(!rotasHoje.length){showToast('Nenhuma rota cadastrada.','warn');return;}
-  if(!disp.length){showToast('Nenhum motorista disponível.','warn');return;}
-  const _btnGA=document.querySelector('.gerar-btn');
-  if(_btnGA)_btnGA.disabled=true;
-  const escalas=DB.get('escalas');
-  const recente=daysAgo(30);
-  const diasTrab={};
-  disp.forEach(m=>{diasTrab[m.id]=0;});
-  escalas.filter(e=>e.data>=recente&&e.papel==='rota').forEach(e=>{if(diasTrab[e.motorista_id]!==undefined)diasTrab[e.motorista_id]++;});
-
-  try{
-    await supa('escalas','DELETE',null,`?data=eq.${dt}&papel=eq.rota`);
-    let novasEscs=DB.get('escalas').filter(e=>!(e.data===dt&&e.papel==='rota'));
-    const rotas=DB.get('rotas');
-    const motUsado={};
-    const veiUsado={};
-
-    const rotasOrd=[...rotasHoje].sort((a,b)=>{
-      const da=a.ultima?diffDays(a.ultima,dt)-a.intervalo:99;
-      const db2=b.ultima?diffDays(b.ultima,dt)-b.intervalo:99;
-      return db2-da;
-    });
-
-    let escaladas=0;
-    for(const r of rotasOrd){
-      const cand=disp.filter(m=>!motUsado[m.id]);
-      if(!cand.length) break;
-
-      cand.sort((a,b)=>{
-        const la=expLevel(countRM(a.id,r.id)),lb=expLevel(countRM(b.id,r.id));
-        if(lb!==la)return lb-la;
-        return(diasTrab[a.id]||0)-(diasTrab[b.id]||0);
-      });
-
-      const mot=cand[0];
-      motUsado[mot.id]=true;
-
-      // Veículo correto por tipo de motorista
-      const veicsDisp=veiculosParaMot(mot.id).filter(v=>!veiUsado[v.id]);
-      const vei=veicsDisp[0]||null;
-      if(vei) veiUsado[vei.id]=true;
-
-      const novaEsc={data:dt,rota_id:r.id,motorista_id:mot.id,veiculo_id:vei?vei.id:null,papel:'rota'};
-      const created=await syncEscala(novaEsc,true);
-      if(created){novasEscs.push(created);escaladas++;}
-
-      const ri=rotas.findIndex(x=>x.id===r.id);
-      if(ri>=0){rotas[ri].ultima=dt; await syncRota(rotas[ri],false);}
-    }
-
-    DB.set('escalas',novasEscs);
-    DB.set('rotas',rotas);
-    renderEscala();
-    showToast(`Escala gerada: ${escaladas} de ${rotasOrd.length} rotas atribuídas. Revise e confirme.`,'info');
-  }catch(e){showToast('Erro ao gerar escala: '+e.message,'danger');console.error(e);}
-  finally{if(_btnGA)_btnGA.disabled=false;}
 }
 
 // ══════════ PREVISÃO ══════════
@@ -1800,6 +1828,8 @@ function setPrevVisao(v,btn){
 }
 
 function renderPrevisao(){
+  document.body.classList.toggle('prev-wide',prevDias>7);
+  document.body.classList.toggle('prev-30',prevDias===30);
   if(prevVisao==='rota') renderPrevisaoRota();
   else renderPrevisaoMotorista();
 }
@@ -1828,16 +1858,16 @@ function renderPrevisaoMotorista(){
     fixo+=`<div class="prev-grupo-sep" style="background:${bg};color:${cor}">${label}</div>`;
     mots.forEach(m=>{
       fixo+=`<div class="prev-cell" style="font-weight:600;font-size:.82rem;border-right:none;flex-direction:column;align-items:flex-start">
-        <span>${nomeV(m)}</span>
-        <span class="prev-mot-sub" style="font-weight:400;font-size:.7rem;color:var(--muted)">${tipoV(m)} · CNH ${m.cnh||'D'}</span>
+        <span>${escHtml(nomeV(m))}</span>
+        <span class="prev-mot-sub" style="font-weight:400;font-size:.7rem;color:var(--muted)">${escHtml(tipoV(m))} · CNH ${m.cnh||'D'}</span>
       </div>`;
     });
   });
   fixo+=`</div>`;
 
   // ── Área rolável ──
-  const colW=`${days.map(()=>'auto').join(' ')}`;
-  let dias=`<div class="prev-col-dias"><div style="display:grid;grid-template-columns:${colW}">`;
+  const colW=prevDias>7?`repeat(${days.length},minmax(0,1fr))`:days.map(()=>'auto').join(' ');
+  let dias=`<div class="prev-col-dias"><div style="display:grid;grid-template-columns:${colW};--prev-days:${days.length}">`;
   // Cabeçalho
   days.forEach(d=>{
     const dow=new Date(d+'T12:00:00').getDay();
@@ -1860,7 +1890,7 @@ function renderPrevisaoMotorista(){
         let content='';
         if(indispon){
           const lbl=motivoIndisp(m,d);
-          content=`<div class="day-event de-folga">${lbl}</div>`;
+          content=`<div class="day-event de-folga">${escHtml(lbl)}</div>`;
         } else {
           if(sp) content+=`<div class="day-event de-plantao">⚡ Plantão</div>`;
           if(sa) content+=`<div class="day-event de-sobreaviso">📡 S.Aviso</div>`;
@@ -1869,17 +1899,17 @@ function renderPrevisaoMotorista(){
           const encPernoite=emPernoiteEncadeado(m.id,d);
           if(encPernoite&&!rotasEsc.length){
             const rEnc=rotas.find(x=>x.id===encPernoite.rota_id);
-            content=`<div class="day-event de-rota" style="opacity:.85">⛺ ${rEnc?rEnc.nome:'?'}</div>`;
+            content=`<div class="day-event de-rota" style="opacity:.85">⛺ ${rEnc?escHtml(rEnc.nome):'?'}</div>`;
           } else {
             const isEncHoje=isEncadeada(m.id,d);
             const rotasParaMostrar=isEncHoje?rotasEsc.slice(0,1):rotasEsc;
             rotasParaMostrar.forEach(e=>{
               const r=rotas.find(x=>x.id===e.rota_id);
-              content+=`<div class="day-event de-rota">${r?r.nome:'?'}${isEncHoje?' <span style="font-size:.65rem;opacity:.7">+⛺</span>':''}</div>`;
+              content+=`<div class="day-event de-rota">${r?escHtml(r.nome):'?'}${isEncHoje?' <span style="font-size:.65rem;opacity:.7">+⛺</span>':''}</div>`;
             });
             if(isEncHoje){
               const r2=rotasEsc[1]?rotas.find(x=>x.id===rotasEsc[1].rota_id):null;
-              if(r2) content+=`<div class="day-event de-rota" style="opacity:.65;font-size:.68rem">⛺ ${r2.nome}</div>`;
+              if(r2) content+=`<div class="day-event de-rota" style="opacity:.65;font-size:.68rem">⛺ ${escHtml(r2.nome)}</div>`;
             }
           }
           if(!sp&&!sa&&!ss&&!sc&&!content){
@@ -1889,7 +1919,7 @@ function renderPrevisaoMotorista(){
               const escsAntes=escalas.filter(e=>e.data===dAntes&&e.motorista_id===m.id&&e.papel==='rota');
               for(const ea of escsAntes){
                 const ra=rotas.find(x=>x.id===ea.rota_id);
-                if(ra&&(ra.duracao||1)>back){content=`<div class="day-event de-rota" style="opacity:.6">⛺ ${ra.nome}</div>`;pernoite=true;break;}
+                if(ra&&(ra.duracao||1)>back){content=`<div class="day-event de-rota" style="opacity:.6">⛺ ${escHtml(ra.nome)}</div>`;pernoite=true;break;}
               }
               if(pernoite) break;
             }
@@ -1961,14 +1991,14 @@ function renderPrevisaoRota(){
     const grpRota=grupoRota(r);
     const bolinha=grpRota===2?'<span style="display:inline-block;width:7px;height:7px;border-radius:50%;background:#c9920a;margin-right:4px;flex-shrink:0"></span>':grpRota===0?'<span style="display:inline-block;width:7px;height:7px;border-radius:50%;background:#7B3F9E;margin-right:4px;flex-shrink:0"></span>':'<span style="display:inline-block;width:7px;height:7px;border-radius:50%;background:var(--navy);margin-right:4px;flex-shrink:0"></span>';
     fixo+=`<div class="prev-cell" style="font-weight:600;font-size:.78rem;border-right:none;align-items:center;padding:3px 6px;gap:2px;white-space:nowrap">
-      ${bolinha}<span><b>${r.nome}</b> <span style="font-weight:400;font-size:.65rem;color:var(--muted)">${r.intervalo}d${(r.duracao||1)>1?' ⛺':''}</span></span>
+      ${bolinha}<span><b>${escHtml(r.nome)}</b> <span style="font-weight:400;font-size:.65rem;color:var(--muted)">${r.intervalo}d${(r.duracao||1)>1?' ⛺':''}</span></span>
     </div>`;
   });
   fixo+=`</div>`;
 
   // ── Área rolável ──
-  const colW=`${days.map(()=>'auto').join(' ')}`;
-  let dias=`<div class="prev-col-dias"><div style="display:grid;grid-template-columns:${colW}">`;
+  const colW=prevDias>7?`repeat(${days.length},minmax(0,1fr))`:days.map(()=>'auto').join(' ');
+  let dias=`<div class="prev-col-dias"><div style="display:grid;grid-template-columns:${colW};--prev-days:${days.length}">`;
   days.forEach(d=>{
     const dow=new Date(d+'T12:00:00').getDay();
     const isToday=d===dt;
@@ -2003,14 +2033,14 @@ function renderPrevisaoRota(){
         content=escsRota.map(e=>{
           const m=mots.find(x=>x.id===e.motorista_id);
           const v=veics.find(x=>x.id===e.veiculo_id);
-          return`<div class="day-event de-rota" style="font-size:.72rem">
-            <b>${m?nomeV(m):'?'}</b>${v?` · <span style="opacity:.8">${v.frota==='agg'?'agg':v.frota}</span>`:''}
+          return`<div class="day-event de-rota" style="font-size:.72rem;cursor:pointer" onclick="event.stopPropagation();pedirSenha(()=>openAtribRota(${r.id},'${e.data}',${e.id},'${d}'),'Atribuir Rota')" title="Clique para editar motorista ou veículo">
+            <b>${m?escHtml(nomeV(m)):'?'}</b>${v?` · <span style="opacity:.8">${v.frota==='agg'?'agg':escHtml(v.frota)}</span>`:''}
           </div>`;
         }).join('');
       } else if(escsPernoite.length){
         content=escsPernoite.map(e=>{
           const m=mots.find(x=>x.id===e.motorista_id);
-          return`<div class="day-event de-rota" style="font-size:.72rem;opacity:.7">⛺ <b>${m?nomeV(m):'?'}</b></div>`;
+          return`<div class="day-event de-rota" style="font-size:.72rem;opacity:.7">⛺ <b>${m?escHtml(nomeV(m)):'?'}</b></div>`;
         }).join('');
       } else if(deveRodar){
         content=`<div class="day-event de-prev">Prevista</div>`;
@@ -2056,14 +2086,14 @@ function tipoBadge(m){ return tipoV(m)==='Colaborador'?'<span class="b bn">Colab
 // Badge HTML de status
 function statusBadge(m){ 
   const c=m.status==='Ativo'?'bg':m.status==='Férias'?'by':'br';
-  return `<span class="b ${c}">${m.status}</span>`;
+  return `<span class="b ${c}">${escHtml(m.status)}</span>`;
 }
 
 function preencherMotFixoSelect(selId){
   const sel=document.getElementById('rot-mot-fixo');
   sel.innerHTML='<option value="">— Nenhum —</option>';
   [...DB.get('motoristas')].sort((a,b)=>nomeV(a).localeCompare(nomeV(b),'pt-BR')).forEach(m=>{
-    sel.innerHTML+=`<option value="${m.id}" ${m.id===selId?'selected':''}>${nomeV(m)} (${m.tipo})</option>`;
+    sel.innerHTML+=`<option value="${m.id}" ${m.id===selId?'selected':''}>${escHtml(nomeV(m))} (${escHtml(m.tipo)})</option>`;
   });
 }
 
@@ -2074,11 +2104,11 @@ function renderMotoristas(){
     <div class="tw"><table>
       <thead><tr><th>Apelido</th><th>Nome Completo</th><th>Tipo</th><th>CNH</th><th>Status</th><th>Admissão</th><th>Ações</th></tr></thead>
       <tbody>${list.map(m=>`<tr>
-        <td><b>${nomeV(m)}</b></td>
-        <td style="color:var(--muted);font-size:.82rem">${m.nome}</td>
+        <td><b>${escHtml(nomeV(m))}</b></td>
+        <td style="color:var(--muted);font-size:.82rem">${escHtml(m.nome)}</td>
         <td><span class="b ${m.tipo==='Agregado'?'bz':'bn'}">${m.tipo==='Agregado'?'Agregado':'Colaborador'}</span></td>
-        <td><span class="b ${(m.cnh||'D')==='E'?'bp':'bz'}" title="${(m.cnh||'D')==='E'?'Pode dirigir Julieta':''}">${m.cnh||'D'}</span></td>
-        <td><span class="b ${m.status==='Ativo'?'bg':m.status==='Férias'?'by':'br'}">${m.status}</span></td>
+        <td><span class="b ${(m.cnh||'D')==='E'?'bp':'bz'}" title="${(m.cnh||'D')==='E'?'Pode dirigir Julieta':''}">${escHtml(m.cnh||'D')}</span></td>
+        <td><span class="b ${m.status==='Ativo'?'bg':m.status==='Férias'?'by':'br'}">${escHtml(m.status)}</span></td>
         <td>${fmtDate(m.admissao)}</td>
         <td><button class="btn btn-g btn-sm" onclick="editMot(${m.id})">✏️</button>
             <button class="btn btn-d btn-sm" onclick="delMot(${m.id})">🗑</button></td>
@@ -2145,12 +2175,12 @@ function renderVeiculos(){
         const levou=v.manutLevouId?mots.find(m=>m.id===v.manutLevouId):null;
         const trouxe=v.manutTrouxeId?mots.find(m=>m.id===v.manutTrouxeId):null;
         return`<tr>
-        <td><b>${v.frota}</b></td><td>${v.placa}</td><td>${v.modelo}</td>
+        <td><b>${escHtml(v.frota)}</b></td><td>${escHtml(v.placa)}</td><td>${escHtml(v.modelo)}</td>
         <td><span class="b ${v.status==='ativo'?'bg':v.status==='manutencao'?'by':'bz'}">${v.status==='ativo'?'Ativo':v.status==='manutencao'?'🔧 Manutenção':'Inativo'}</span></td>
         <td>${v.manutEntrada?fmtDate(v.manutEntrada):'—'}</td>
-        <td>${levou?nomeV(levou):'—'}</td>
+        <td>${levou?escHtml(nomeV(levou)):'—'}</td>
         <td>${v.manutSaida?fmtDate(v.manutSaida):'—'}</td>
-        <td>${trouxe?nomeV(trouxe):'—'}</td>
+        <td>${trouxe?escHtml(nomeV(trouxe)):'—'}</td>
         <td style="white-space:nowrap"><button class="btn btn-g btn-sm" onclick="editVei(${v.id})">✏️</button>
             <button class="btn btn-d btn-sm" onclick="delVei(${v.id})">🗑</button></td>
       </tr>`;}).join('')||'<tr><td colspan="9" class="empty">Nenhum.</td></tr>'}</tbody>
@@ -2168,7 +2198,7 @@ function toggleManutCampos(status){
       const sel=document.getElementById(sid);
       if(!sel) return;
       sel.innerHTML='<option value="">— Selecionar —</option>';
-      [...mots].sort((a,b)=>nomeV(a).localeCompare(nomeV(b),'pt-BR')).forEach(m=>sel.innerHTML+=`<option value="${m.id}">${nomeV(m)}</option>`);
+      [...mots].sort((a,b)=>nomeV(a).localeCompare(nomeV(b),'pt-BR')).forEach(m=>sel.innerHTML+=`<option value="${m.id}">${escHtml(nomeV(m))}</option>`);
     });
   }
 }
@@ -2198,7 +2228,7 @@ async function editVei(id){
       const sel=document.getElementById(sid);
       if(!sel) return;
       sel.innerHTML='<option value="">— Selecionar —</option>';
-      [...mots].sort((a,b)=>nomeV(a).localeCompare(nomeV(b),'pt-BR')).forEach(m=>sel.innerHTML+=`<option value="${m.id}">${nomeV(m)}</option>`);
+      [...mots].sort((a,b)=>nomeV(a).localeCompare(nomeV(b),'pt-BR')).forEach(m=>sel.innerHTML+=`<option value="${m.id}">${escHtml(nomeV(m))}</option>`);
     });
     const sl=document.getElementById('vei-manut-levou');if(sl)sl.value=v.manutLevouId||'';
     const st=document.getElementById('vei-manut-trouxe');if(st)st.value=v.manutTrouxeId||'';
@@ -2243,7 +2273,7 @@ function renderRotas(){
         const pIds=rpMap[r.id]||[];
         const pN=prods.filter(p=>pIds.includes(p.id)).map(p=>p.apelido||p.nome);
         return`<tr>
-          <td><b>${r.nome}</b></td>
+          <td><b>${escHtml(r.nome)}</b></td>
           <td><span style="width:24px;height:24px;border-radius:50%;background:var(--amber);color:#fff;font-size:.75rem;font-weight:700;display:inline-flex;align-items:center;justify-content:center">${r.intervalo}</span></td>
           <td><span class="b ${(r.duracao||1)>1?'bp':'bz'}">${r.duracao||1}d ${(r.duracao||1)>1?'⛺':''}</span></td>
           <td><span class="b ${r.ativa?'bg':'bz'}">${r.ativa?'Ativa':'Inativa'}</span></td>
@@ -2315,7 +2345,7 @@ function renderChips(){
   const prods=DB.get('produtores');
   const c=document.getElementById('rp-chips');
   if(!_rpSel.length){c.innerHTML='<span style="color:var(--muted);font-size:.82rem">Nenhum produtor vinculado.</span>';return;}
-  c.innerHTML=_rpSel.map(pid=>{const p=prods.find(x=>x.id===pid);if(!p)return'';return`<span class="prod-chip">${p.apelido||p.nome} <small>#${p.mat}</small><button onclick="removeChip(${pid})">✕</button></span>`;}).join('');
+  c.innerHTML=_rpSel.map(pid=>{const p=prods.find(x=>x.id===pid);if(!p)return'';return`<span class="prod-chip">${escHtml(p.apelido||p.nome)} <small>#${escHtml(p.mat)}</small><button onclick="removeChip(${pid})">✕</button></span>`;}).join('');
 }
 function removeChip(pid){_rpSel=_rpSel.filter(x=>x!==pid);renderChips();}
 function filtrarProdutores(){
@@ -2324,7 +2354,7 @@ function filtrarProdutores(){
   if(!q){dd.style.display='none';return;}
   const prods=DB.get('produtores').filter(p=>p.nome.toLowerCase().includes(q)||p.mat.includes(q)||(p.apelido||'').toLowerCase().includes(q)).slice(0,8);
   if(!prods.length){dd.style.display='none';return;}
-  dd.innerHTML=prods.map(p=>`<div class="prod-option" onclick="addChip(${p.id})"><b>${p.apelido||p.nome}</b> <span style="color:var(--muted);font-size:.74rem">${p.nome} — ${p.mat}</span></div>`).join('');
+  dd.innerHTML=prods.map(p=>`<div class="prod-option" onclick="addChip(${p.id})"><b>${escHtml(p.apelido||p.nome)}</b> <span style="color:var(--muted);font-size:.74rem">${escHtml(p.nome)} — ${escHtml(p.mat)}</span></div>`).join('');
   dd.style.display='block';
 }
 async function addChip(pid){if(!_rpSel.includes(pid))_rpSel.push(pid);document.getElementById('rp-search').value='';document.getElementById('rp-dropdown').style.display='none';renderChips();}
@@ -2341,8 +2371,8 @@ function renderProdutores(){
       <tbody>${list.map(p=>{
         const rv=rotas.filter(r=>(rpMap[r.id]||[]).includes(p.id));
         return`<tr>
-          <td><span class="b bn">${p.mat}</span></td><td><b>${p.nome}</b></td><td>${p.apelido||'—'}</td>
-          <td>${rv.length?rv.map(r=>`<span class="b bz" style="margin:1px">${r.nome}</span>`).join(''):'—'}</td>
+          <td><span class="b bn">${escHtml(p.mat)}</span></td><td><b>${escHtml(p.nome)}</b></td><td>${escHtml(p.apelido||'—')}</td>
+          <td>${rv.length?rv.map(r=>`<span class="b bz" style="margin:1px">${escHtml(r.nome)}</span>`).join(''):'—'}</td>
           <td><button class="btn btn-g btn-sm" onclick="editProd(${p.id})">✏️</button>
               <button class="btn btn-d btn-sm" onclick="delProd(${p.id})">🗑</button></td>
         </tr>`;
@@ -2366,7 +2396,7 @@ async function saveProdutor(){
 async function delProd(id){if(!confirm('Excluir?'))return;try{await deleteProdutor(id);DB.set('produtores',DB.get('produtores').filter(x=>x.id!==id));const rpMap=DB.get('rota_prod')||{};Object.keys(rpMap).forEach(k=>{rpMap[k]=rpMap[k].filter(x=>x!==id);});DB.set('rota_prod',rpMap);renderProdutores();showToast('Excluído!','success');}catch(e){showToast('Erro ao excluir.','danger');}}
 
 function setupFolgaModal(id){
-  document.getElementById('folga-mot').innerHTML=[...DB.get('motoristas')].sort((a,b)=>nomeV(a).localeCompare(nomeV(b),'pt-BR')).map(m=>`<option value="${m.id}">${nomeV(m)} — ${m.nome}</option>`).join('');
+  document.getElementById('folga-mot').innerHTML=[...DB.get('motoristas')].sort((a,b)=>nomeV(a).localeCompare(nomeV(b),'pt-BR')).map(m=>`<option value="${m.id}">${escHtml(nomeV(m))} — ${escHtml(m.nome)}</option>`).join('');
   if(id){
     const f=DB.get('folgas').find(x=>x.id===id);
     document.getElementById('folga-id').value=id;
@@ -2391,9 +2421,9 @@ function renderFolgas(){
     <div class="tw"><table>
       <thead><tr><th>Motorista</th><th>Tipo</th><th>Início</th><th>Fim</th><th>Motivo</th><th>Ações</th></tr></thead>
       <tbody>${list.map(f=>{const m=mots.find(x=>x.id===f.motorista_id);return`<tr>
-        <td><b>${m?m.nome:'?'}</b></td>
-        <td><span class="b ${f.tipo==='Férias'?'by':f.tipo==='Afastamento'?'br':'bz'}">${f.tipo}</span></td>
-        <td>${fmtDate(f.inicio)}</td><td>${fmtDate(f.fim)}</td><td>${f.motivo||'—'}</td>
+        <td><b>${m?escHtml(m.nome):'?'}</b></td>
+        <td><span class="b ${f.tipo==='Férias'?'by':f.tipo==='Afastamento'?'br':'bz'}">${escHtml(f.tipo)}</span></td>
+        <td>${fmtDate(f.inicio)}</td><td>${fmtDate(f.fim)}</td><td>${escHtml(f.motivo||'—')}</td>
         <td style="white-space:nowrap">
           <button class="btn btn-g btn-sm" onclick="openFolgaModal(${f.id})">✏️</button>
           <button class="btn btn-d btn-sm" onclick="delFolga(${f.id})">🗑</button>
@@ -2468,7 +2498,7 @@ function renderRel1(){
     <div class="ph"><div class="pt">📊 Conhecimento das Rotas</div></div>
     <div class="tw"><table>
       <thead><tr><th>#</th><th>Motorista</th><th>Tipo</th><th>Status</th><th>Rotas que Conhece</th><th>Nível</th></tr></thead>
-      <tbody>${rows.map((r,i)=>`<tr><td>${i+1}</td><td><b>${r.nome}</b></td>
+      <tbody>${rows.map((r,i)=>`<tr><td>${i+1}</td><td><b>${escHtml(r.nome)}</b></td>
         <td>${tipoBadge(r.m)}</td>
         <td>${statusBadge(r.m)}</td>
         <td><b>${r.total}</b> / ${rotas.length}</td>
@@ -2485,11 +2515,11 @@ function renderRel2(){
     const aptos=mots.filter(m=>expLevel(countRM(m.id,r.id))>=1);
     const pIds=rpMap[r.id]||[];
     const pN=prods.filter(p=>pIds.includes(p.id));
-    return`<div class="panel"><div class="ph"><div class="pt">🗺️ ${r.nome} <span class="b bz">${r.intervalo}d</span></div></div>
+    return`<div class="panel"><div class="ph"><div class="pt">🗺️ ${escHtml(r.nome)} <span class="b bz">${r.intervalo}d</span></div></div>
       <div style="padding:10px 14px">
         <div style="font-size:.73rem;font-weight:600;color:var(--muted);margin-bottom:6px">MOTORISTAS APTOS</div>
-        ${aptos.length?aptos.map(m=>`<div style="display:flex;justify-content:space-between;padding:4px 0;border-bottom:1px solid var(--border)">${nomeV(m)}${expertise(countRM(m.id,r.id))}</div>`).join(''):'<span class="b br">Nenhum apto</span>'}
-        ${pN.length?`<div style="font-size:.73rem;font-weight:600;color:var(--muted);margin:10px 0 6px">PRODUTORES</div><div style="display:flex;flex-wrap:wrap;gap:4px">${pN.map(p=>`<span class="b bp">${p.apelido||p.nome}</span>`).join('')}</div>`:''}
+        ${aptos.length?aptos.map(m=>`<div style="display:flex;justify-content:space-between;padding:4px 0;border-bottom:1px solid var(--border)">${escHtml(nomeV(m))}${expertise(countRM(m.id,r.id))}</div>`).join(''):'<span class="b br">Nenhum apto</span>'}
+        ${pN.length?`<div style="font-size:.73rem;font-weight:600;color:var(--muted);margin:10px 0 6px">PRODUTORES</div><div style="display:flex;flex-wrap:wrap;gap:4px">${pN.map(p=>`<span class="b bp">${escHtml(p.apelido||p.nome)}</span>`).join('')}</div>`:''}
       </div>
     </div>`;
   }).join('')}</div>`;
@@ -2503,7 +2533,7 @@ function renderTrabalho(divId,asc){
     <div class="ph"><div class="pt">📈 ${titulo}</div></div>
     <div class="tw"><table>
       <thead><tr><th>#</th><th>Motorista</th><th>Tipo</th><th>Status</th><th>Dias em Rota</th></tr></thead>
-      <tbody>${rows.map((r,i)=>`<tr><td>${i+1}</td><td><b>${r.nome}</b></td>
+      <tbody>${rows.map((r,i)=>`<tr><td>${i+1}</td><td><b>${escHtml(r.nome)}</b></td>
         <td>${tipoBadge(r.m)}</td>
         <td>${statusBadge(r.m)}</td>
         <td><b>${r.dias}</b> dias</td>
@@ -2520,10 +2550,10 @@ function renderRel5(){
   const manut=DB.get('veiculos').filter(v=>v.status==='manutencao');
   document.getElementById('rel5').innerHTML=`<div style="display:flex;justify-content:flex-end;margin:12px 0 4px"><button class="btn btn-g btn-sm" onclick="printRel('rel5','Indisponíveis')">🖨️ Imprimir</button></div>
   <div class="report-grid">
-    <div class="panel"><div class="ph"><div class="pt">🏖️ Em Férias Hoje</div></div><div style="padding:12px 16px">${feriaAtiva.length?feriaAtiva.map(m=>`<div style="padding:6px 0;border-bottom:1px solid var(--border)">${m.nome}</div>`).join(''):'<span class="b bg">Nenhum</span>'}</div></div>
-    <div class="panel"><div class="ph"><div class="pt">🛑 Afastados</div></div><div style="padding:12px 16px">${afastAtivo.length?[...new Map(afastAtivo.map(m=>[m.id,m])).values()].map(m=>`<div style="padding:6px 0;border-bottom:1px solid var(--border)">${m.nome}</div>`).join(''):'<span class="b bg">Nenhum</span>'}</div></div>
-    <div class="panel"><div class="ph"><div class="pt">🔵 Folga Hoje</div></div><div style="padding:12px 16px">${fHoje.length?fHoje.map(f=>{const m=mots.find(x=>x.id===f.motorista_id);return`<div style="padding:6px 0;border-bottom:1px solid var(--border)">${m?m.nome:'?'} — ${f.tipo}</div>`;}).join(''):'<span class="b bg">Nenhum</span>'}</div></div>
-    <div class="panel"><div class="ph"><div class="pt">🔧 Em Manutenção</div></div><div style="padding:12px 16px">${manut.length?manut.map(v=>`<div style="padding:6px 0;border-bottom:1px solid var(--border)"><b>Frota ${v.frota}</b> ${v.modelo}${v.manutObs?` <span style="color:var(--muted);font-size:.76rem">(${v.manutObs})</span>`:''}</div>`).join(''):'<span class="b bg">Nenhum</span>'}</div></div>
+    <div class="panel"><div class="ph"><div class="pt">🏖️ Em Férias Hoje</div></div><div style="padding:12px 16px">${feriaAtiva.length?feriaAtiva.map(m=>`<div style="padding:6px 0;border-bottom:1px solid var(--border)">${escHtml(m.nome)}</div>`).join(''):'<span class="b bg">Nenhum</span>'}</div></div>
+    <div class="panel"><div class="ph"><div class="pt">🛑 Afastados</div></div><div style="padding:12px 16px">${afastAtivo.length?[...new Map(afastAtivo.map(m=>[m.id,m])).values()].map(m=>`<div style="padding:6px 0;border-bottom:1px solid var(--border)">${escHtml(m.nome)}</div>`).join(''):'<span class="b bg">Nenhum</span>'}</div></div>
+    <div class="panel"><div class="ph"><div class="pt">🔵 Folga Hoje</div></div><div style="padding:12px 16px">${fHoje.length?fHoje.map(f=>{const m=mots.find(x=>x.id===f.motorista_id);return`<div style="padding:6px 0;border-bottom:1px solid var(--border)">${m?escHtml(m.nome):'?'} — ${escHtml(f.tipo)}</div>`;}).join(''):'<span class="b bg">Nenhum</span>'}</div></div>
+    <div class="panel"><div class="ph"><div class="pt">🔧 Em Manutenção</div></div><div style="padding:12px 16px">${manut.length?manut.map(v=>`<div style="padding:6px 0;border-bottom:1px solid var(--border)"><b>Frota ${escHtml(v.frota)}</b> ${escHtml(v.modelo)}${v.manutObs?` <span style="color:var(--muted);font-size:.76rem">(${v.manutObs})</span>`:''}</div>`).join(''):'<span class="b bg">Nenhum</span>'}</div></div>
   </div>`;
 }
 function renderRel6(){
@@ -2534,9 +2564,9 @@ function renderRel6(){
     <div class="ph"><div class="pt">⚠️ Dependência Operacional</div></div>
     <div style="padding:16px">${!criticas.length?'<div class="alert s">✅ Nenhuma rota crítica.</div>':criticas.map(c=>`
       <div style="margin-bottom:14px;padding:12px;border-radius:var(--r1);border:1px solid ${c.aptos.length===0?'var(--red)':'#f0c060'};background:${c.aptos.length===0?'#fdecea':'#fff8e6'}">
-        <b>${c.rota.nome}</b>
+        <b>${escHtml(c.rota.nome)}</b>
         ${c.aptos.length===0?'<span class="b br" style="margin-left:8px">CRÍTICO</span>':c.aptos.length===1?'<span class="b br" style="margin-left:8px">1 motorista</span>':'<span class="b by" style="margin-left:8px">2 motoristas</span>'}
-        <div style="display:flex;flex-wrap:wrap;gap:4px;margin-top:6px">${c.aptos.map(m=>`<span class="b bn">${m.nome}</span>`).join('')||'<span class="b br">Nenhum</span>'}</div>
+        <div style="display:flex;flex-wrap:wrap;gap:4px;margin-top:6px">${c.aptos.map(m=>`<span class="b bn">${escHtml(m.nome)}</span>`).join('')||'<span class="b br">Nenhum</span>'}</div>
       </div>`).join('')}
     </div>
   </div>`;
@@ -2544,6 +2574,24 @@ function renderRel6(){
 
 // ══════════ EXPORTAR / IMPORTAR ══════════
 const CHAVES_DB=['motoristas','veiculos','rotas','produtores','rota_prod','escalas','folgas','nid'];
+
+function validarBackup(dados){
+  if(!dados||typeof dados!=='object'||Array.isArray(dados)) return false;
+  const obrigatorias=['motoristas','veiculos','rotas','produtores','escalas','folgas'];
+  if(obrigatorias.some(k=>!Array.isArray(dados[k]))) return false;
+  for(const k of obrigatorias){
+    const rows=dados[k]||[];
+    if(rows.some(row=>!row||typeof row!=='object'||Array.isArray(row))) return false;
+    const ids=rows.map(row=>row.id).filter(id=>id!==undefined&&id!==null);
+    if(ids.some(id=>!Number.isInteger(Number(id)))||new Set(ids.map(Number)).size!==ids.length) return false;
+  }
+  if(!dados.rota_prod||typeof dados.rota_prod!=='object'||Array.isArray(dados.rota_prod)) return false;
+  if(Object.values(dados.rota_prod).some(ids=>!Array.isArray(ids)||ids.some(id=>!Number.isInteger(Number(id))))) return false;
+  if(dados.motoristas.some(m=>!m.nome||!Number.isInteger(Number(m.id)))) return false;
+  if(dados.rotas.some(r=>!r.nome||!Number.isInteger(Number(r.id)))) return false;
+  if(dados.escalas.some(e=>!/^\d{4}-\d{2}-\d{2}$/.test(e.data||'')||!e.papel)) return false;
+  return true;
+}
 
 function exportarDados(){
   const backup={};
@@ -2570,11 +2618,16 @@ async function importarDados(input){
   reader.onload=async e=>{
     try{
       const dados=JSON.parse(e.target.result);
-      if(!dados.motoristas||!dados.rotas){
-        showToast('Arquivo inválido.','danger'); return;
+      if(!validarBackup(dados)){
+        showToast('Arquivo inválido ou incompleto. Nenhum dado foi alterado.','danger');
+        input.value=''; return;
       }
       const dtStr=dados._exportado_em?new Date(dados._exportado_em).toLocaleString('pt-BR'):'data desconhecida';
-      if(!confirm(`Importar backup de ${dtStr}?\n\nIsso vai APAGAR todos os dados atuais do Supabase e reimportar do backup.\n\nContinuar?`)){
+      if(!confirm(`Importar backup de ${dtStr}?\n\nIsso vai substituir os dados atuais do Supabase. Faça um backup atual antes de continuar.\n\nContinuar?`)){
+        input.value=''; return;
+      }
+      if(prompt('Para confirmar a substituição, digite SUBSTITUIR:')!=='SUBSTITUIR'){
+        showToast('Importação cancelada. Nenhum dado foi alterado.','info');
         input.value=''; return;
       }
 
@@ -2606,7 +2659,7 @@ async function importarDados(input){
 
       // 3. Inserir veículos
       if(dados.veiculos?.length){
-        const rowsVeis=dados.veiculos.map(v=>({id:v.id,frota:v.frota,placa:v.placa,modelo:v.modelo,status:v.status||'ativo',manut_obs:v.manutObs||v.manut_obs||'',manut_entrada:v.manutEntrada||v.manut_entrada||null,manut_saida:v.manutSaida||v.manut_saida||null,manut_levou_id:v.manutLevouId||v.manut_levou_id||null,manut_trouxe_id:v.manutTrouxeId||v.manut_trouxe_id||null}));
+        const rowsVeis=dados.veiculos.filter(v=>Number(v.id)>0&&v.frota!=='agg'&&v.frota!=='AGG').map(v=>({id:v.id,frota:v.frota,placa:v.placa,modelo:v.modelo,status:v.status||'ativo',manut_obs:v.manutObs||v.manut_obs||'',manut_entrada:v.manutEntrada||v.manut_entrada||null,manut_saida:v.manutSaida||v.manut_saida||null,manut_levou_id:v.manutLevouId||v.manut_levou_id||null,manut_trouxe_id:v.manutTrouxeId||v.manut_trouxe_id||null}));
         await supa('veiculos','POST',rowsVeis);
       }
 
@@ -2669,31 +2722,24 @@ function showToast(msg,type='info'){
 // ══════════ CARREGAR DADOS DO SUPABASE ══════════
 async function carregarDados(){
   showLoading(true);
+  atualizarStatusConexao('loading','Conectando');
   try{
-    // Promise.allSettled garante que se uma tabela falhar, as outras ainda carregam
+    // Carregar todas as tabelas e interromper se uma falhar, para não mostrar escala vazia por engano.
     const resultados = await Promise.allSettled([
       supa('motoristas','GET',null,'?order=nome'),
       supa('veiculos','GET',null,'?order=frota'),
       supa('rotas','GET',null,'?order=nome'),
       supa('produtores','GET',null,'?order=id'),
-      carregarTodasEscalas(),
+      supaAll('escalas','?order=id'),
       supa('folgas','GET',null,'?order=id'),
       supa('rota_prod','GET',null,'?select=rota_id,prod_id'),
     ]);
     const [r0,r1,r2,r3,r4,r5,r6] = resultados;
-    if(r0.status==='rejected') throw new Error('Falha ao carregar motoristas: '+r0.reason);
-    if(r4.status==='rejected') throw new Error('Falha ao carregar escalas: '+r4.reason);
-    const motoristas = r0.value||[];
-    const veiculos   = r1.status==='fulfilled'?(r1.value||[]):[];
-    const rotas      = r2.status==='fulfilled'?(r2.value||[]):[];
-    const produtores = r3.status==='fulfilled'?(r3.value||[]):[];
-    const escalas    = r4.status==='fulfilled'?(r4.value||[]):[];
-    const folgas     = r5.status==='fulfilled'?(r5.value||[]):[];
-    const rota_prod_rows = r6.status==='fulfilled'?(r6.value||[]):[];
-    // Log de erros parciais
-    [r1,r2,r3,r4,r5,r6].forEach((r,i)=>{
-      if(r.status==='rejected') console.warn(`Tabela ${['veiculos','rotas','produtores','escalas','folgas','rota_prod'][i]} falhou:`,r.reason);
-    });
+    const nomesTabela=['motoristas','veículos','rotas','produtores','escalas','folgas','vínculos de produtores'];
+    const falha=resultados.findIndex(r=>r.status==='rejected');
+    if(falha>=0) throw new Error(`Falha ao carregar ${nomesTabela[falha]}. Nenhum dado foi substituído por uma lista vazia.`);
+    const [motoristas,veiculos,rotas,produtores,escalas,folgas,rota_prod_rows]=resultados.map(r=>r.value||[]);
+    atualizarStatusConexao('ok','Conectado');
 
     // Normalizar campos do Supabase para o formato interno
     DB.set('motoristas', motoristas.map(m=>({
@@ -2737,18 +2783,19 @@ async function carregarDados(){
     renderDashboard();
   } catch(e){
     showLoading(false);
+    atualizarStatusConexao('error','Erro de conexão');
     console.error(e);
     const isFileProtocol = location.protocol === 'file:';
     const msg = isFileProtocol
       ? 'Abra o arquivo em um servidor web, não direto do computador. Use o Chrome e arraste o arquivo para uma aba, ou use a extensão "Live Server" no VS Code.'
-      : 'Não foi possível carregar os dados da escala. Verifique sua conexão e tente novamente.';
+      : (e.message||'Erro ao conectar ao Supabase. Verifique sua conexão com a internet.');
     // Mostrar erro na tela em vez de só toast
     // loading-overlay é criado dinamicamente pelo showLoading
     document.querySelector('main').innerHTML=`
       <div style="max-width:520px;margin:60px auto;padding:32px;background:#fff;border-radius:16px;box-shadow:0 4px 24px rgba(0,0,0,.12);text-align:center">
         <div style="font-size:2.5rem;margin-bottom:16px">⚠️</div>
         <h2 style="color:#1B3A4B;margin-bottom:12px">Não foi possível conectar</h2>
-        <p style="color:#6B7A86;margin-bottom:20px;line-height:1.6">${msg}</p>
+        <p style="color:#6B7A86;margin-bottom:20px;line-height:1.6">${escHtml(msg)}</p>
         ${isFileProtocol ? `
         <div style="background:#f0f2f5;border-radius:8px;padding:16px;text-align:left;margin-bottom:20px;font-size:.85rem;line-height:1.8">
           <b>Como abrir corretamente:</b><br>
@@ -2804,12 +2851,13 @@ async function syncProdutor(p, isNew){
 async function deleteProdutor(id){ await supa('produtores','DELETE',null,`?id=eq.${id}`); }
 
 async function syncRotaProd(rotaId, prodIds){
-  // Apaga vínculos antigos e recria
-  await supa('rota_prod','DELETE',null,`?rota_id=eq.${rotaId}`);
-  if(prodIds.length){
-    const rows=prodIds.map(pid=>({rota_id:rotaId,prod_id:pid}));
-    await supa('rota_prod','POST',rows);
-  }
+  const atuais=(DB.get('rota_prod')||{})[rotaId]||[];
+  const atuaisSet=new Set(atuais.map(Number));
+  const novos=[...new Set(prodIds.map(Number))];
+  const adicionar=novos.filter(pid=>!atuaisSet.has(pid));
+  const remover=[...atuaisSet].filter(pid=>!novos.includes(pid));
+  if(adicionar.length) await supa('rota_prod','POST',adicionar.map(pid=>({rota_id:rotaId,prod_id:pid})));
+  for(const pid of remover) await supa('rota_prod','DELETE',null,`?rota_id=eq.${rotaId}&prod_id=eq.${pid}`);
 }
 
 // Normalizar veiculo_id=null → 0 se motorista for Agregado
@@ -2968,3 +3016,4 @@ carregarDados();
 </div></div>
 </body>
 </html>
+
