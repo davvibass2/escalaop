@@ -479,7 +479,7 @@ body.prev-30 #prev-body .prev-col-dias>div{min-width:max(100%,calc(var(--prev-da
 </section>
 
 </main>
-<footer style="text-align:center;padding:12px;font-size:.68rem;color:var(--muted);border-top:1px solid var(--border);margin-top:8px">© 2026 EscalaOP · v30.14</footer>
+<footer style="text-align:center;padding:12px;font-size:.68rem;color:var(--muted);border-top:1px solid var(--border);margin-top:8px">© 2026 EscalaOP · v30.15</footer>
 
 <!-- ══════════ MODAIS ══════════ -->
 
@@ -675,6 +675,7 @@ body.prev-30 #prev-body .prev-col-dias>div{min-width:max(100%,calc(var(--prev-da
   <div class="fg"><label>Motorista</label><select id="ar-mot" style="width:100%" onchange="arAtualizarVeiculos()"><option value="">— Selecionar —</option></select></div>
   <div class="fg"><label>Veículo</label><select id="ar-vei" style="width:100%"><option value="">— Selecionar —</option></select></div>
   <div id="ar-aviso" style="font-size:.78rem;margin-top:4px"></div>
+  <button type="button" id="ar-postpone-btn" class="btn btn-g" style="display:none;width:100%;margin-top:12px" onclick="adiarRotaEscala()">⏭️ Adiar esta rota e as próximas em 1 dia</button>
   <div class="mf">
     <button class="btn btn-g" onclick="closeModal('modal-atrib-rota')">Cancelar</button>
     <button class="btn btn-p" onclick="confirmarAtribRota()">Confirmar</button>
@@ -1582,6 +1583,8 @@ function openAtribRota(rotaId, data, escId=null, dataClicada=data){
   const diaExibido=dataClicada||data;
   const escExistente=escId?DB.get('escalas').find(e=>e.id===escId):null;
   if(escExistente) data=escExistente.data;
+  const btnAdiar=document.getElementById('ar-postpone-btn');
+  if(btnAdiar) btnAdiar.style.display=escExistente&&data>=today()?'block':'none';
   document.getElementById('ar-rota-id').value=rotaId;
   document.getElementById('ar-data').value=data;
   document.getElementById('ar-esc-id').value=escExistente?escExistente.id:'';
@@ -1612,6 +1615,81 @@ function openAtribRota(rotaId, data, escId=null, dataClicada=data){
     document.getElementById('ar-vei').value=escExistente.veiculo_id??'';
   }
   openModal('modal-atrib-rota');
+}
+
+async function adiarRotaEscala(){
+  const rotaId=parseInt(document.getElementById('ar-rota-id').value);
+  const dataInicio=document.getElementById('ar-data').value;
+  const rota=DB.get('rotas').find(r=>r.id===rotaId);
+  if(!rota||!dataInicio||dataInicio<today()){
+    showToast('Só é possível adiar escalas de hoje ou de datas futuras.','warn');
+    return;
+  }
+  const escalas=DB.get('escalas');
+  const mover=escalas
+    .filter(e=>e.papel==='rota'&&e.rota_id===rotaId&&e.data>=dataInicio)
+    .sort((a,b)=>b.data.localeCompare(a.data)||Number(b.id)-Number(a.id));
+  if(!mover.length){showToast('Não há escalas manuais desta rota para adiar.','warn');return;}
+
+  const idsMover=new Set(mover.map(e=>String(e.id)));
+  const conflitos=new Set();
+  mover.forEach(e=>{
+    const novoDia=addDays(e.data,1);
+    escalas.forEach(outra=>{
+      if(idsMover.has(String(outra.id))||outra.papel!=='rota'||outra.data!==novoDia)return;
+      const mesmoMotorista=e.motorista_id&&outra.motorista_id===e.motorista_id;
+      const mesmoVeiculo=e.veiculo_id&&e.veiculo_id!==0&&outra.veiculo_id===e.veiculo_id;
+      if(mesmoMotorista||mesmoVeiculo){
+        const mot=DB.get('motoristas').find(m=>m.id===e.motorista_id);
+        conflitos.add(`${fmtDate(novoDia)}: ${mot?nomeV(mot):'motorista'}${mesmoMotorista?' (motorista)':''}${mesmoVeiculo?' (veículo)':''}`);
+      }
+    });
+  });
+
+  const fimOrigem=mover.reduce((max,e)=>e.data>max?e.data:max,dataInicio);
+  let confirmacao=`Adiar ${rota.nome} em 1 dia?\n\n${mover.length} escala(s) manual(is), de ${fmtDate(dataInicio)} até ${fmtDate(fimOrigem)}, serão movidas. Motoristas e veículos permanecem vinculados às escalas.`;
+  if(rota.ultima) confirmacao+=`\n\nA previsão recorrente também será deslocada para ${fmtDate(addDays(rota.ultima,1))}.`;
+  if(conflitos.size) confirmacao+=`\n\nAtenção: podem ocorrer conflitos de motorista ou veículo com outras rotas em ${[...conflitos].slice(0,5).join('; ')}${conflitos.size>5?`; e mais ${conflitos.size-5}`:''}.`;
+  confirmacao+='\n\nDeseja continuar?';
+  if(!confirm(confirmacao))return;
+
+  const btn=document.getElementById('ar-postpone-btn');
+  if(btn)btn.disabled=true;
+  const atualizados=[];
+  let ultimaAtualizada=false;
+  const ultimaOriginal=rota.ultima;
+  const novaUltima=rota.ultima?addDays(rota.ultima,1):null;
+  try{
+    // Atualizar do dia mais distante para o mais próximo, evitando colisões entre as próprias escalas movidas.
+    for(const e of mover){
+      const dataOriginal=e.data;
+      await supa('escalas','PATCH',{data:addDays(e.data,1)},`?id=eq.${e.id}`);
+      atualizados.push({escala:e,dataOriginal});
+    }
+    if(rota.ultima){
+      await supa('rotas','PATCH',{ultima:novaUltima},`?id=eq.${rota.id}`);
+      ultimaAtualizada=true;
+    }
+    mover.forEach(e=>{e.data=addDays(e.data,1);});
+    if(rota.ultima)rota.ultima=novaUltima;
+    DB.set('escalas',escalas);
+    DB.set('rotas',DB.get('rotas'));
+    closeModal('modal-atrib-rota');
+    renderPrevisaoRota();
+    showToast(`${rota.nome}: ${mover.length} escala(s) adiadas em 1 dia.`,'success');
+  }catch(err){
+    const falhasRollback=[];
+    for(const item of [...atualizados].reverse()){
+      try{await supa('escalas','PATCH',{data:item.dataOriginal},`?id=eq.${item.escala.id}`);item.escala.data=item.dataOriginal;}catch(_){falhasRollback.push(item.escala.id);}
+    }
+    if(ultimaAtualizada){
+      try{await supa('rotas','PATCH',{ultima:ultimaOriginal},`?id=eq.${rota.id}`);rota.ultima=ultimaOriginal;}catch(_){falhasRollback.push(`rota ${rota.id}`);}
+    }
+    if(falhasRollback.length){
+      showToast('Houve falha ao salvar e não foi possível desfazer tudo. Recarregue os dados antes de continuar.','danger');
+      await carregarDados();
+    }else showToast('Não foi possível adiar as escalas. Nenhuma alteração ficou aplicada.','danger');
+  }finally{if(btn)btn.disabled=false;}
 }
 
 function arAtualizarVeiculos(){
@@ -2032,7 +2110,7 @@ function renderPrevisaoRota(){
         content=escsRota.map(e=>{
           const m=mots.find(x=>x.id===e.motorista_id);
           const v=veics.find(x=>x.id===e.veiculo_id);
-          return`<div class="day-event de-rota" style="font-size:.72rem;cursor:pointer" onclick="event.stopPropagation();pedirSenha(()=>openAtribRota(${r.id},'${e.data}',${e.id},'${d}'),'Atribuir Rota')" title="Clique para editar motorista ou veículo">
+          return`<div class="day-event de-rota" style="font-size:.72rem;cursor:pointer" onclick="event.stopPropagation();pedirSenha(()=>openAtribRota(${r.id},'${e.data}',${e.id},'${d}'),'Atribuir Rota')" title="Clique no nome para editar motorista, adicionar veículo ou adiar esta rota">
             <b>${m?escHtml(nomeV(m)):'?'}</b>${v?` · <span style="opacity:.8">${v.frota==='agg'?'agg':escHtml(v.frota)}</span>`:''}
           </div>`;
         }).join('');
