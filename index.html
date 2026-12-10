@@ -250,6 +250,7 @@ body.prev-wide #prev-body .prev-col-dias>div{width:100%;min-width:100%}
 body.prev-wide #prev-body .prev-head-cell,
 body.prev-wide #prev-body .prev-cell{min-width:0;padding-left:3px;padding-right:3px}
 body.prev-wide #prev-body .day-event{font-size:.62rem;padding-left:3px;padding-right:3px}
+body.prev-seven #prev-body .prev-col-dias>div{min-width:max(100%,calc(var(--prev-days)*135px))}
 body.prev-30 #prev-body .prev-col-dias>div{min-width:max(100%,calc(var(--prev-days)*112px))}
 @media(max-width:700px){
   body.prev-30 #prev-body .prev-col-dias>div{min-width:max(100%,calc(var(--prev-days)*88px))}
@@ -422,6 +423,7 @@ body.prev-30 #prev-body .prev-col-dias>div{min-width:max(100%,calc(var(--prev-da
           <span id="prev-data-label" style="font-size:.8rem;font-weight:600;min-width:80px;text-align:center"></span>
           <button onclick="navPrevisao(1)" style="background:none;border:1px solid var(--border);border-radius:6px;padding:4px 10px;cursor:pointer;font-size:.82rem">▶</button>
           <button onclick="navPrevisaoHoje()" style="background:none;border:1px solid var(--border);border-radius:6px;padding:4px 10px;cursor:pointer;font-size:.79rem;color:var(--muted)">Hoje</button>
+          <button onclick="navPrevisaoAmanha()" style="background:none;border:1px solid var(--border);border-radius:6px;padding:4px 10px;cursor:pointer;font-size:.79rem;color:var(--muted)" title="Começar a grade amanhã e ocultar hoje">Amanhã</button>
         </div>
       </div>
       <div style="display:flex;gap:12px;flex-wrap:wrap;font-size:.75rem;color:var(--muted)">
@@ -479,7 +481,7 @@ body.prev-30 #prev-body .prev-col-dias>div{min-width:max(100%,calc(var(--prev-da
 </section>
 
 </main>
-<footer style="text-align:center;padding:12px;font-size:.68rem;color:var(--muted);border-top:1px solid var(--border);margin-top:8px">© 2026 EscalaOP · v30.16</footer>
+<footer style="text-align:center;padding:12px;font-size:.68rem;color:var(--muted);border-top:1px solid var(--border);margin-top:8px">© 2026 EscalaOP · v30.17</footer>
 
 <!-- ══════════ MODAIS ══════════ -->
 
@@ -861,6 +863,7 @@ function goPage(p,btn,source){
   document.querySelectorAll('.page').forEach(x=>x.classList.remove('active'));
   const pageEl=document.getElementById('page-'+p); if(pageEl) pageEl.classList.add('active');
   document.body.classList.toggle('prev-wide',p==='previsao'&&prevDias>7);
+  document.body.classList.toggle('prev-seven',p==='previsao'&&prevDias===7);
   document.body.classList.toggle('prev-30',p==='previsao'&&prevDias===30);
   // Sync header nav
   document.querySelectorAll('.nav-tab').forEach(x=>x.classList.remove('active'));
@@ -1926,8 +1929,9 @@ function alertaJornada(motId, dt){
 
 // ══════════ PREVISÃO ══════════
 let prevDias=7, prevVisao='motorista', prevStartDate=null;
-function navPrevisao(dir){prevStartDate=addDays(prevStartDate||today(),dir*prevDias);renderPrevisao();}
+function navPrevisao(dir){const passo=prevDias===7?1:prevDias;prevStartDate=addDays(prevStartDate||today(),dir*passo);renderPrevisao();}
 function navPrevisaoHoje(){prevStartDate=null;renderPrevisao();}
+function navPrevisaoAmanha(){prevStartDate=addDays(today(),1);renderPrevisao();}
 function setPrevDias(n,btn){
   prevDias=n;
   document.querySelectorAll('.prev-dias-btn').forEach(b=>{
@@ -1947,6 +1951,7 @@ function setPrevVisao(v,btn){
 
 function renderPrevisao(){
   document.body.classList.toggle('prev-wide',prevDias>7);
+  document.body.classList.toggle('prev-seven',prevDias===7);
   document.body.classList.toggle('prev-30',prevDias===30);
   if(prevVisao==='rota') renderPrevisaoRota();
   else renderPrevisaoMotorista();
@@ -1984,7 +1989,7 @@ function renderPrevisaoMotorista(){
   fixo+=`</div>`;
 
   // ── Área rolável ──
-  const colW=prevDias>7?`repeat(${days.length},minmax(0,1fr))`:days.map(()=>'auto').join(' ');
+  const colW=`repeat(${days.length},minmax(0,1fr))`;
   let dias=`<div class="prev-col-dias"><div style="display:grid;grid-template-columns:${colW};--prev-days:${days.length}">`;
   // Cabeçalho
   days.forEach(d=>{
@@ -2115,7 +2120,7 @@ function renderPrevisaoRota(){
   fixo+=`</div>`;
 
   // ── Área rolável ──
-  const colW=prevDias>7?`repeat(${days.length},minmax(0,1fr))`:days.map(()=>'auto').join(' ');
+  const colW=`repeat(${days.length},minmax(0,1fr))`;
   let dias=`<div class="prev-col-dias"><div style="display:grid;grid-template-columns:${colW};--prev-days:${days.length}">`;
   days.forEach(d=>{
     const dow=new Date(d+'T12:00:00').getDay();
