@@ -479,7 +479,7 @@ body.prev-30 #prev-body .prev-col-dias>div{min-width:max(100%,calc(var(--prev-da
 </section>
 
 </main>
-<footer style="text-align:center;padding:12px;font-size:.68rem;color:var(--muted);border-top:1px solid var(--border);margin-top:8px">© 2026 EscalaOP · v30.15</footer>
+<footer style="text-align:center;padding:12px;font-size:.68rem;color:var(--muted);border-top:1px solid var(--border);margin-top:8px">© 2026 EscalaOP · v30.16</footer>
 
 <!-- ══════════ MODAIS ══════════ -->
 
@@ -675,7 +675,8 @@ body.prev-30 #prev-body .prev-col-dias>div{min-width:max(100%,calc(var(--prev-da
   <div class="fg"><label>Motorista</label><select id="ar-mot" style="width:100%" onchange="arAtualizarVeiculos()"><option value="">— Selecionar —</option></select></div>
   <div class="fg"><label>Veículo</label><select id="ar-vei" style="width:100%"><option value="">— Selecionar —</option></select></div>
   <div id="ar-aviso" style="font-size:.78rem;margin-top:4px"></div>
-  <button type="button" id="ar-postpone-btn" class="btn btn-g" style="display:none;width:100%;margin-top:12px" onclick="adiarRotaEscala()">⏭️ Adiar esta rota e as próximas em 1 dia</button>
+  <button type="button" id="ar-delete-btn" class="btn btn-d" style="display:none;width:100%;margin-top:12px" onclick="excluirAtribRota()">🗑️ Excluir esta escala</button>
+  <button type="button" id="ar-postpone-btn" class="btn btn-g" style="display:none;width:100%;margin-top:8px" onclick="adiarRotaEscala()">⏭️ Adiar esta rota e as próximas em 1 dia</button>
   <div class="mf">
     <button class="btn btn-g" onclick="closeModal('modal-atrib-rota')">Cancelar</button>
     <button class="btn btn-p" onclick="confirmarAtribRota()">Confirmar</button>
@@ -1583,8 +1584,10 @@ function openAtribRota(rotaId, data, escId=null, dataClicada=data){
   const diaExibido=dataClicada||data;
   const escExistente=escId?DB.get('escalas').find(e=>e.id===escId):null;
   if(escExistente) data=escExistente.data;
+  const btnExcluir=document.getElementById('ar-delete-btn');
+  if(btnExcluir){btnExcluir.style.display=escExistente?'block':'none';btnExcluir.disabled=false;}
   const btnAdiar=document.getElementById('ar-postpone-btn');
-  if(btnAdiar) btnAdiar.style.display=escExistente&&data>=today()?'block':'none';
+  if(btnAdiar){btnAdiar.style.display=escExistente&&data>=today()?'block':'none';btnAdiar.disabled=false;}
   document.getElementById('ar-rota-id').value=rotaId;
   document.getElementById('ar-data').value=data;
   document.getElementById('ar-esc-id').value=escExistente?escExistente.id:'';
@@ -1615,6 +1618,44 @@ function openAtribRota(rotaId, data, escId=null, dataClicada=data){
     document.getElementById('ar-vei').value=escExistente.veiculo_id??'';
   }
   openModal('modal-atrib-rota');
+}
+
+async function excluirAtribRota(){
+  const escId=parseInt(document.getElementById('ar-esc-id').value)||null;
+  const rotaId=parseInt(document.getElementById('ar-rota-id').value);
+  const escala=DB.get('escalas').find(e=>e.id===escId);
+  const rota=DB.get('rotas').find(r=>r.id===rotaId);
+  if(!escala||!rota){showToast('Não encontrei essa escala para excluir.','warn');return;}
+  const mot=DB.get('motoristas').find(m=>m.id===escala.motorista_id);
+  const nome=mot?nomeV(mot):'motorista';
+  if(!confirm(`Excluir somente a escala de ${nome} em ${rota.nome}, no dia ${fmtDate(escala.data)}?\n\nAs outras escalas desta rota serão mantidas.`))return;
+
+  const btn=document.getElementById('ar-delete-btn');
+  if(btn)btn.disabled=true;
+  const escalas=DB.get('escalas');
+  const restantes=escalas.filter(e=>e.id!==escala.id);
+  let novaUltima=rota.ultima;
+  if(rota.ultima===escala.data&&!restantes.some(e=>e.papel==='rota'&&e.rota_id===rotaId&&e.data===escala.data)){
+    novaUltima=restantes.filter(e=>e.papel==='rota'&&e.rota_id===rotaId).reduce((max,e)=>e.data>max?e.data:max,null);
+  }
+  let excluida=false;
+  try{
+    await deleteEscala(escala.id);
+    excluida=true;
+    if(novaUltima!==rota.ultima) await supa('rotas','PATCH',{ultima:novaUltima},`?id=eq.${rota.id}`);
+    DB.set('escalas',restantes);
+    if(novaUltima!==rota.ultima){rota.ultima=novaUltima;DB.set('rotas',DB.get('rotas'));}
+    closeModal('modal-atrib-rota');
+    renderPrevisaoRota();
+    showToast(`Escala de ${nome} removida de ${rota.nome}.`,'success');
+  }catch(e){
+    if(excluida){
+      DB.set('escalas',restantes);
+      closeModal('modal-atrib-rota');
+      await carregarDados();
+      showToast('A escala foi removida, mas houve erro ao atualizar a previsão da rota. Os dados foram recarregados.','warn');
+    }else showToast('Não foi possível excluir a escala.','danger');
+  }finally{if(btn)btn.disabled=false;}
 }
 
 async function adiarRotaEscala(){
